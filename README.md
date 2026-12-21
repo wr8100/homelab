@@ -163,7 +163,7 @@ Every Helm chart and container image version is pinned in a `*version.txt` or
 
 ```
 ansible/
-  inventory/        hosts, group_vars (network, DNS records as code, versions, encrypted vault)
+  inventory/        hosts, group_vars (network, DNS records as code, versions, vault.yml.example)
   playbooks/        site.yml = idm + base + ipaclient + k8s-nodes + k8s-lb + k8s-cluster; nfs.yml
   roles/            base, k8s_node, k8s_lb (keepalived + HAProxy), k8s_cluster (kubeadm), nfs_server
 infra/
@@ -177,7 +177,6 @@ k8s/
   weblogic/         WKO domain, WDT model, auxiliary image build, JMS test scripts
   kafka/            Strimzi operator values, Kafka cluster and topics
   bridge/           JMS → Kafka bridge
-docs/               working notes
 ```
 
 ## Build order
