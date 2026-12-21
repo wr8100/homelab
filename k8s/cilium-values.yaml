@@ -1,0 +1,20 @@
+# Adresy podów z podSubnet kubeadm (10.244.0.0/16), a nie z domyślnej puli 10.0.0.0/8,
+# która nakładałaby się na sieć labu 10.10.10.0/24
+ipam:
+  mode: kubernetes
+
+# Agent Cilium łączy się z API przez VIP (HA), a nie przez jeden węzeł
+k8sServiceHost: api.lab.internal
+k8sServicePort: 8443
+
+# Tunel VXLAN między węzłami (port 8472/udp otwarty w firewalld)
+routingMode: tunnel
+tunnelProtocol: vxlan
+
+# Obserwowalność ruchu: Hubble + interfejs WWW
+hubble:
+  enabled: true
+  relay:
+    enabled: true
+  ui:
+    enabled: true

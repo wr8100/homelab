@@ -1,0 +1,4 @@
+FROM docker.io/library/busybox:stable
+COPY weblogic-deploy /auxiliary/weblogic-deploy
+COPY models /auxiliary/models
+RUN chmod -R a+rX /auxiliary

@@ -1,0 +1,19 @@
+# Operator Strimzi: nie na k1 (tam baza Oracle i mało pamięci)
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: NotIn
+          values: [k1.lab.internal]
+    preferredDuringSchedulingIgnoredDuringExecution:
+    - weight: 100
+      preference:
+        matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values: [k3.lab.internal]
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits:   { memory: 384Mi }

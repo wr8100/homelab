@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nfs-test
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wspolny
+  namespace: nfs-test
+spec:
+  storageClassName: nfs-csi
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pisarz-k2
+  namespace: nfs-test
+spec:
+  nodeName: k2.lab.internal
+  containers:
+    - name: c
+      image: busybox:stable
+      command: ["sh", "-c", "while true; do echo \"$(date +%T) z $(hostname) na k2\" >> /dane/log.txt; sleep 2; done"]
+      volumeMounts: [{ name: d, mountPath: /dane }]
+  volumes: [{ name: d, persistentVolumeClaim: { claimName: wspolny } }]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pisarz-k3
+  namespace: nfs-test
+spec:
+  nodeName: k3.lab.internal
+  containers:
+    - name: c
+      image: busybox:stable
+      command: ["sh", "-c", "while true; do echo \"$(date +%T) z $(hostname) na k3\" >> /dane/log.txt; sleep 2; done"]
+      volumeMounts: [{ name: d, mountPath: /dane }]
+  volumes: [{ name: d, persistentVolumeClaim: { claimName: wspolny } }]

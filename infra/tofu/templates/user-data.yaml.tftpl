@@ -1,0 +1,47 @@
+
+#cloud-config
+
+hostname: ${name}
+
+fqdn: ${name}.${domain}
+
+prefer_fqdn_over_hostname: true
+
+users:
+
+  - name: ${admin_user}
+
+    groups: wheel
+
+    sudo: ALL=(ALL) NOPASSWD:ALL
+
+    shell: /bin/bash
+
+    ssh_authorized_keys: ["${ssh_key}"]
+
+rh_subscription:
+
+  activation-key: ${rh_key}
+
+  org: "${rh_org}"
+
+write_files:
+
+  - path: /etc/hosts
+
+    append: true
+
+    content: |
+
+      ${ip} ${name}.${domain} ${name}
+
+timezone: Europe/Warsaw
+
+package_upgrade: true
+
+packages: [qemu-guest-agent]
+
+runcmd:
+
+  - [systemctl, enable, --now, qemu-guest-agent]
+

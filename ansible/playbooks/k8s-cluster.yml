@@ -1,0 +1,28 @@
+- name: Klaster Kubernetes (kubeadm init/join)
+  hosts: k8s
+  become: true
+  roles:
+    - k8s_cluster
+
+- name: Sieć podów (Cilium przez Helm)
+  hosts: localhost
+  connection: local
+  become: false
+  vars:
+    cilium_version: "{{ lookup('file', playbook_dir + '/../../k8s/cilium-version.txt') | trim }}"
+  tasks:
+    - name: Repozytorium Helm Cilium
+      kubernetes.core.helm_repository:
+        name: cilium
+        repo_url: https://helm.cilium.io/
+
+    - name: Cilium (wersja z k8s/cilium-version.txt)
+      kubernetes.core.helm:
+        name: cilium
+        chart_ref: cilium/cilium
+        chart_version: "{{ cilium_version }}"
+        release_namespace: kube-system
+        values_files:
+          - "{{ playbook_dir }}/../../k8s/cilium-values.yaml"
+        wait: true
+        wait_timeout: 10m

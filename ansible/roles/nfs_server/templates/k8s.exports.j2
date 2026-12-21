@@ -1,0 +1,3 @@
+# Zarządzane przez Ansible (rola nfs_server)
+{{ nfs_export_path }} {% for c in nfs_clients %}{{ c }}({{ nfs_export_options }}) {% endfor %}
+

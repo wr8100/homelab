@@ -1,0 +1,71 @@
+- name: Wersja zainstalowanego kubeadm (wyznacza wersję klastra)
+  ansible.builtin.command: kubeadm version -o short
+  register: k8s_kubeadm_version
+  changed_when: false
+
+- name: Konfiguracja kubeadm
+  ansible.builtin.template:
+    src: kubeadm.yaml.j2
+    dest: /etc/kubernetes/kubeadm.yaml
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Czy węzeł należy już do klastra
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: k8s_joined
+
+- name: Inicjalizacja klastra na pierwszym węźle
+  ansible.builtin.command: kubeadm init --config /etc/kubernetes/kubeadm.yaml --upload-certs
+  when:
+    - inventory_hostname == k8s_first_node
+    - not k8s_joined.stat.exists
+
+- name: Polecenie join dla control plane (token 30 min, certyfikaty 2 h)
+  ansible.builtin.shell: >
+    echo "$(kubeadm token create --print-join-command --ttl 30m)
+    --control-plane --certificate-key
+    $(kubeadm init phase upload-certs --upload-certs --config /etc/kubernetes/kubeadm.yaml | tail -1)"
+  register: k8s_join_command
+  delegate_to: "{{ k8s_first_node }}"
+  run_once: true
+  changed_when: false
+  no_log: true
+  when: >-
+    groups['k8s'] | map('extract', hostvars, ['k8s_joined', 'stat', 'exists'])
+    | reject | list | length > 0
+
+- name: Dołączenie węzła jako control plane (po kolei – etcd dodaje członków pojedynczo)
+  ansible.builtin.command: "{{ k8s_join_command.stdout }}"
+  throttle: 1
+  no_log: true
+  when:
+    - inventory_hostname != k8s_first_node
+    - not k8s_joined.stat.exists
+
+- name: Węzły control plane pracują też jako workery (zdjęcie taintu)
+  ansible.builtin.command: >
+    kubectl --kubeconfig /etc/kubernetes/admin.conf
+    taint nodes --all node-role.kubernetes.io/control-plane-
+  register: k8s_taint
+  delegate_to: "{{ k8s_first_node }}"
+  run_once: true
+  changed_when: "'untainted' in k8s_taint.stdout"
+  failed_when: k8s_taint.rc != 0 and 'not found' not in k8s_taint.stderr
+
+- name: kubeconfig administratora na stacji roboczej
+  ansible.builtin.fetch:
+    src: /etc/kubernetes/admin.conf
+    dest: "{{ lookup('env', 'HOME') }}/.kube/config"
+    flat: true
+  delegate_to: "{{ k8s_first_node }}"
+  run_once: true
+
+- name: kubeconfig tylko dla właściciela
+  ansible.builtin.file:
+    path: "{{ lookup('env', 'HOME') }}/.kube/config"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true

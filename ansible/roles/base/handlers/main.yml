@@ -1,0 +1,12 @@
+# Oba handlery słuchają tego samego zdarzenia i wykonują się w kolejności definicji:
+# jeśli test konfiguracji się nie powiedzie, play się zatrzyma i sshd NIE zostanie przeładowany.
+- name: Sprawdź konfigurację sshd
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+  listen: sshd config changed
+
+- name: Przeładuj sshd
+  ansible.builtin.systemd_service:
+    name: sshd
+    state: reloaded
+  listen: sshd config changed

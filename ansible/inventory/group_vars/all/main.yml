@@ -1,0 +1,15 @@
+lab_domain: lab.internal
+lab_realm: LAB.INTERNAL
+lab_network: 10.10.10.0/24
+lab_gateway: 10.10.10.1
+lab_timezone: Europe/Warsaw
+
+# Rekordy DNS labu – jedno źródło prawdy dla adresacji (IdM tworzy A + PTR)
+lab_dns_records:
+  - { name: idm1, ip: 10.10.10.10 }
+  - { name: api,  ip: 10.10.10.20 }   # VIP API Kubernetesa (keepalived)
+  - { name: k1,   ip: 10.10.10.21 }
+  - { name: k2,   ip: 10.10.10.22 }
+  - { name: k3,   ip: 10.10.10.23 }
+  - { name: sat1, ip: 10.10.10.15 }
+  - { name: nfs1, ip: 10.10.10.16 }

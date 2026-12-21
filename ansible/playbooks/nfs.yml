@@ -1,0 +1,15 @@
+---
+- name: Serwer NFS dla Kubernetes
+  hosts: storage
+  become: true
+  roles:
+    - nfs_server
+
+- name: Klient NFS na węzłach (do diagnostyki; csi-driver-nfs ma własne narzędzia w kontenerze)
+  hosts: k8s
+  become: true
+  tasks:
+    - name: Pakiet nfs-utils
+      ansible.builtin.dnf:
+        name: nfs-utils
+        state: present

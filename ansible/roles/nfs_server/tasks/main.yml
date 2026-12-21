@@ -1,0 +1,50 @@
+---
+- name: Pakiet nfs-utils
+  ansible.builtin.dnf:
+    name: nfs-utils
+    state: present
+
+- name: Tylko NFSv4 (wyłączenie v3 = jeden port 2049, bez rpcbind/mountd)
+  ansible.builtin.lineinfile:
+    path: /etc/nfs.conf
+    regexp: '^#?\s*vers3\s*='
+    line: vers3=n
+  notify: Restart nfs-server
+
+- name: rpcbind niepotrzebny przy samym NFSv4
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop:
+    - rpcbind.service
+    - rpcbind.socket
+
+- name: Katalog eksportu
+  ansible.builtin.file:
+    path: "{{ nfs_export_path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0770"
+
+- name: Definicja eksportu
+  ansible.builtin.template:
+    src: k8s.exports.j2
+    dest: /etc/exports.d/k8s.exports
+    mode: "0644"
+  notify: Przeładuj eksporty
+
+- name: NFS dozwolony w firewalld
+  ansible.posix.firewalld:
+    service: nfs
+    permanent: true
+    immediate: true
+    state: enabled
+
+- name: Usługa nfs-server
+  ansible.builtin.systemd_service:
+    name: nfs-server
+    state: started
+    enabled: true

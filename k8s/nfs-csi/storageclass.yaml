@@ -1,0 +1,20 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: nfs-csi
+provisioner: nfs.csi.k8s.io
+parameters:
+  server: nfs1.lab.internal          # nazwa, nie IP: serwer można przenieść bez zmiany PV
+  share: /srv/nfs/k8s
+  # czytelne katalogi na nfs1: <namespace>-<pvc>-<pv>
+  subDir: ${pvc.metadata.namespace}-${pvc.metadata.name}-${pv.metadata.name}
+  # po usunięciu PVC katalog jest przemianowany na archived-..., a nie kasowany (bezpiecznik dla danych JMS)
+  onDelete: archive
+  # katalog PV: root + grupa root (WebLogic działa jako oracle:root) mogą pisać, reszta nic
+  mountPermissions: "0770"
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+mountOptions:
+  - nfsvers=4.2
+  - hard                             # przy awarii nfs1 zapis czeka, zamiast zwrócić błąd (bez cichej utraty danych)

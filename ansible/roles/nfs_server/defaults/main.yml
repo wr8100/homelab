@@ -1,0 +1,13 @@
+---
+# Katalog eksportowany dla Kubernetes (csi-driver-nfs tworzy w nim podkatalog na każdy PV)
+nfs_export_path: /srv/nfs/k8s
+
+# Tylko węzły Kubernetes; adresy IP zamiast nazw, żeby eksport nie zależał od DNS przy starcie
+nfs_clients:
+  - 10.10.10.21
+  - 10.10.10.22
+  - 10.10.10.23
+
+# sync: potwierdzenie dopiero po zapisie na dysk (wymagane dla store'ów JMS)
+# no_root_squash: csi-driver-nfs jako root zakłada katalogi PV
+nfs_export_options: rw,sync,no_subtree_check,no_root_squash

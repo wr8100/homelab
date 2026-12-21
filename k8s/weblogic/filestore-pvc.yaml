@@ -1,0 +1,13 @@
+# Wspólny katalog File Store dla wszystkich serwerów domeny.
+# Każda instancja store'a tworzy własne pliki (LABFILESTORE@MANAGED-SERVERn000000.DAT), więc nie ma konfliktów.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lab-wls-filestore
+  namespace: wls-lab
+spec:
+  storageClassName: nfs-csi
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 5Gi

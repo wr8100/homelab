@@ -1,0 +1,14 @@
+[Unit]
+Description=Split DNS: lab.internal przez IdM (10.10.10.10)
+BindsTo=sys-subsystem-net-devices-virbr\x2dlab.device
+After=sys-subsystem-net-devices-virbr\x2dlab.device systemd-resolved.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/resolvectl dns virbr-lab 10.10.10.10
+ExecStart=/usr/bin/resolvectl domain virbr-lab ~lab.internal ~10.10.10.in-addr.arpa
+ExecStop=-/usr/bin/resolvectl revert virbr-lab
+
+[Install]
+WantedBy=sys-subsystem-net-devices-virbr\x2dlab.device

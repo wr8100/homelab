@@ -1,0 +1,38 @@
+# Wersje: klaster stawiamy na 1.36, potem ćwiczymy upgrade do 1.37
+k8s_minor: v1.36
+crio_minor: v1.36
+
+k8s_pod_cidr: 10.244.0.0/16
+k8s_service_cidr: 10.96.0.0/12
+k8s_api_vip: 10.10.10.20
+k8s_api_port: 8443
+
+k8s_firewall_ports:
+  - 6443/tcp          # kube-apiserver
+  - 8443/tcp          # HAProxy przed API (VIP)
+  - 2379-2380/tcp     # etcd: klienci i komunikacja między członkami
+  - 10250/tcp         # API kubeleta
+  - 10257/tcp         # kube-controller-manager
+  - 10259/tcp         # kube-scheduler
+  - 30000-32767/tcp   # usługi NodePort
+  - 8472/udp          # Cilium: tunel VXLAN między węzłami
+  - 4240/tcp          # Cilium: health check
+  - 4244/tcp          # Hubble (obserwowalność Cilium)
+
+# keepalived: k1 = 150, k2 = 140, k3 = 130 (najwyższy priorytet trzyma VIP)
+keepalived_router_id: 51
+keepalived_priority: "{{ 150 - (groups['k8s'].index(inventory_hostname) * 10) }}"
+
+# keepalived: k1 = 150, k2 = 140, k3 = 130 (najwyższy priorytet trzyma VIP)
+keepalived_router_id: 51
+keepalived_priority: "{{ 150 - (groups['k8s'].index(inventory_hostname) * 10) }}"
+
+# Klaster: pierwszy węzeł z grupy robi init, pozostałe dołączają jako control plane
+k8s_first_node: "{{ groups['k8s'][0] }}"
+k8s_control_plane_endpoint: "api.{{ lab_domain }}:{{ k8s_api_port }}"
+k8s_cluster_name: lab
+
+# Klaster: pierwszy węzeł z grupy robi init, pozostałe dołączają jako control plane
+k8s_first_node: "{{ groups['k8s'][0] }}"
+k8s_control_plane_endpoint: "api.{{ lab_domain }}:{{ k8s_api_port }}"
+k8s_cluster_name: lab

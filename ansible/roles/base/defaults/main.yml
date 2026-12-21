@@ -1,0 +1,10 @@
+base_packages:
+  - chrony
+  - firewalld
+  - vim-enhanced
+  - bash-completion
+  - bind-utils
+  - tmux
+  - rsync
+  - tar
+  - policycoreutils-python-utils

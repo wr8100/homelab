@@ -1,0 +1,9 @@
+# Zmienne dla roli freeipa.ansible_freeipa.ipaclient
+ipaclient_domain: "{{ lab_domain }}"
+ipaclient_realm: "{{ lab_realm }}"
+ipaadmin_principal: admin
+ipaadmin_password: "{{ vault_ipaadmin_password }}"
+# Katalog domowy tworzony przy pierwszym logowaniu użytkownika IdM
+ipaclient_mkhomedir: true
+# DNS ustawił już cloud-init (10.10.10.10) – serwer znajdowany przez rekordy SRV
+ipaclient_configure_dns_resolver: false

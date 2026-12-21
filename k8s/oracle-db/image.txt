@@ -1,0 +1,1 @@
+container-registry.oracle.com/database/free:23.26.4.0-lite

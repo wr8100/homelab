@@ -1,0 +1,33 @@
+- name: Strefa czasowa
+  community.general.timezone:
+    name: "{{ lab_timezone }}"
+
+- name: Pakiety bazowe
+  ansible.builtin.dnf:
+    name: "{{ base_packages }}"
+    state: present
+
+- name: Usługi chronyd i firewalld włączone
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [chronyd, firewalld]
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: SSH dozwolony w firewalld
+  ansible.posix.firewalld:
+    service: ssh
+    permanent: true
+    immediate: true
+    state: enabled
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Hardening SSH (plik ładowany przed 50-redhat.conf, więc wygrywa)
+  ansible.builtin.template:
+    src: 40-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/40-hardening.conf
+    owner: root
+    group: root
+    mode: "0600"
+  notify: sshd config changed

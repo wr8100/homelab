@@ -1,0 +1,13 @@
+# Temat na zdarzenia z mostu JMS -> Kafka
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: zdarzenia
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: lab
+spec:
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000      # 7 dni

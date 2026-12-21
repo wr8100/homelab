@@ -1,0 +1,37 @@
+- name: HAProxy i keepalived
+  ansible.builtin.dnf:
+    name: [haproxy, keepalived]
+    state: present
+
+- name: SELinux pozwala HAProxy łączyć się z API na porcie 6443
+  ansible.posix.seboolean:
+    name: haproxy_connect_any
+    state: true
+    persistent: true
+
+- name: Konfiguracja HAProxy (sprawdzana przed zapisem)
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    owner: root
+    group: root
+    mode: "0644"
+    validate: haproxy -c -f %s
+  notify: Reload haproxy
+
+- name: Konfiguracja keepalived (sprawdzana przed zapisem)
+  ansible.builtin.template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+    owner: root
+    group: root
+    mode: "0640"
+    validate: keepalived -t -f %s
+  notify: Restart keepalived
+
+- name: HAProxy i keepalived uruchomione
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [haproxy, keepalived]

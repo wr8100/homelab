@@ -1,0 +1,6 @@
+- name: Dołączenie maszyn do IdM
+  hosts: ipaclients
+  become: true
+  roles:
+    - role: freeipa.ansible_freeipa.ipaclient
+      state: present

@@ -1,0 +1,57 @@
+apiVersion: weblogic.oracle/v9
+kind: Domain
+metadata:
+  name: lab-wls
+  namespace: wls-lab
+  labels: { weblogic.domainUID: lab-wls }
+spec:
+  domainHomeSourceType: FromModel
+  domainHome: /u01/domains/lab-wls
+  image: "container-registry.oracle.com/middleware/weblogic:14.1.2.0-generic-jdk21-ol9-250424"
+  imagePullPolicy: IfNotPresent
+  imagePullSecrets: [ { name: ocr-pull } ]
+  webLogicCredentialsSecret: { name: lab-wls-weblogic-credentials }
+  includeServerOutInPodLog: true
+  serverStartPolicy: IfNeeded
+  serverPod:
+    env:
+    - name: USER_MEM_ARGS
+      value: "-Djava.security.egd=file:/dev/./urandom -Xms256m -Xmx512m"
+    resources:
+      requests: { cpu: 250m, memory: 768Mi }
+      limits: { memory: 1280Mi }
+    volumes:
+    - name: filestore
+      persistentVolumeClaim: { claimName: lab-wls-filestore }
+    volumeMounts:
+    - name: filestore
+      mountPath: /shared/filestore
+  configuration:
+    model:
+      domainType: WLS
+      runtimeEncryptionSecret: lab-wls-runtime-encryption-secret
+      auxiliaryImages:
+      - image: localhost/lab-wls-aux:1.4
+        imagePullPolicy: IfNotPresent
+    secrets: [ lab-wls-db ]
+  clusters:
+  - name: lab-wls-cluster-1
+---
+apiVersion: weblogic.oracle/v1
+kind: Cluster
+metadata:
+  name: lab-wls-cluster-1
+  namespace: wls-lab
+  labels: { weblogic.domainUID: lab-wls }
+spec:
+  clusterName: cluster-1
+  replicas: 3
+  serverPod:
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels: { weblogic.clusterName: cluster-1 }

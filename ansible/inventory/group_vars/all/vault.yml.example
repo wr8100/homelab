@@ -1,0 +1,5 @@
+# Wzór – prawdziwy plik tworzysz poleceniem:
+#   ansible-vault create inventory/group_vars/all/vault.yml
+# i wpisujesz do niego te same klucze z własnymi hasłami (min. 8 znaków).
+vault_ipaadmin_password: "<haslo-admina-IdM>"
+vault_ipadm_password: "<haslo-Directory-Manager>"

@@ -1,0 +1,36 @@
+# {{ ansible_managed }}
+global_defs {
+    router_id {{ inventory_hostname_short }}
+    enable_script_security
+}
+
+# VIP trzyma tylko węzeł z działającym HAProxy (bez skryptów – brak problemów z SELinux)
+vrrp_track_process haproxy {
+    process haproxy
+    quorum 1
+    delay 2
+}
+
+vrrp_instance K8S_API {
+    state BACKUP
+    interface {{ ansible_default_ipv4.interface }}
+    virtual_router_id {{ keepalived_router_id }}
+    priority {{ keepalived_priority }}
+    advert_int 1
+
+    # Unicast zamiast multicastu: jawna lista węzłów, działa też w sieciach bez multicastu
+    unicast_src_ip {{ ansible_default_ipv4.address }}
+    unicast_peer {
+{% for host in groups['k8s'] if host != inventory_hostname %}
+        {{ hostvars[host].ansible_default_ipv4.address }}
+{% endfor %}
+    }
+
+    virtual_ipaddress {
+        {{ k8s_api_vip }}/24 dev {{ ansible_default_ipv4.interface }}
+    }
+
+    track_process {
+        haproxy
+    }
+}

@@ -1,0 +1,17 @@
+
+version: 2
+
+ethernets:
+
+  primary:
+
+    match: {macaddress: "${mac}"}
+
+    set-name: eth0
+
+    addresses: [${ip}/24]
+
+    routes: [{to: 0.0.0.0/0, via: ${gateway}}]
+
+    nameservers: {addresses: [${dns}], search: [${domain}]}
+

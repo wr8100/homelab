@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+global
+    log /dev/log local0
+    maxconn 4000
+    daemon
+
+defaults
+    mode tcp
+    log global
+    option tcplog
+    timeout connect 2s
+    retries 2
+    option redispatch
+    timeout client  1h
+    timeout server  1h
+
+frontend k8s_api
+    bind *:{{ k8s_api_port }}
+    default_backend k8s_api
+
+backend k8s_api
+    # Ruch przechodzi tylko do serwerów API gotowych do pracy (/readyz = 200)
+    option httpchk GET /readyz
+    http-check expect status 200
+    default-server inter 2s fall 2 rise 2 check-ssl verify none
+{% for host in groups['k8s'] %}
+    server {{ hostvars[host].inventory_hostname_short }} {{ hostvars[host].ansible_default_ipv4.address }}:6443 check
+{% endfor %}

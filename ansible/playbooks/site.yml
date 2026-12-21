@@ -1,0 +1,6 @@
+- import_playbook: idm.yml
+- import_playbook: base.yml
+- import_playbook: ipaclient.yml
+- import_playbook: k8s-nodes.yml
+- import_playbook: k8s-lb.yml
+- import_playbook: k8s-cluster.yml

@@ -1,0 +1,8 @@
+<!-- Izolowana sieć NAT dla labu: bez DHCP (adresy statyczne z cloud-init),
+     dnsmasq libvirta służy tylko jako forwarder DNS do czasu postawienia IdM. -->
+<network>
+  <name>lab</name>
+  <forward mode='nat'/>
+  <bridge name='virbr-lab' stp='on' delay='0'/>
+  <ip address='10.10.10.1' netmask='255.255.255.0'/>
+</network>

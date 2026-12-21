@@ -1,0 +1,80 @@
+domainInfo:
+  AdminUserName: '@@SECRET:__weblogic-credentials__:username@@'
+  AdminPassword: '@@SECRET:__weblogic-credentials__:password@@'
+  ServerStartMode: prod
+topology:
+  Name: lab-wls
+  AdminServerName: admin-server
+  Cluster:
+    cluster-1:
+      DynamicServers:
+        ServerTemplate: cluster-1-template
+        ServerNamePrefix: managed-server
+        DynamicClusterSize: 5
+        MaxDynamicClusterSize: 5
+        CalculatedListenPorts: false
+  Server:
+    admin-server:
+      ListenPort: 7001
+  ServerTemplate:
+    cluster-1-template:
+      Cluster: cluster-1
+      ListenPort: 8001
+resources:
+  JDBCSystemResource:
+    LabJmsDS:
+      Target: cluster-1
+      JdbcResource:
+        JDBCDataSourceParams:
+          JNDIName: [ jdbc/LabJmsDS ]
+          GlobalTransactionsProtocol: None
+        JDBCDriverParams:
+          DriverName: oracle.jdbc.OracleDriver
+          URL: '@@SECRET:lab-wls-db:url@@'
+          PasswordEncrypted: '@@SECRET:lab-wls-db:password@@'
+          Properties:
+            user:
+              Value: '@@SECRET:lab-wls-db:username@@'
+        JDBCConnectionPoolParams:
+          InitialCapacity: 0
+          MaxCapacity: 5
+          TestConnectionsOnReserve: true
+          TestTableName: SQL ISVALID
+  JDBCStore:
+    LabJmsStore:
+      DataSource: LabJmsDS
+      PrefixName: LABJMS_
+      Target: cluster-1
+      DistributionPolicy: Distributed
+  FileStore:
+    LabFileStore:
+      Directory: /shared/filestore
+      Target: cluster-1
+      DistributionPolicy: Distributed
+  JMSServer:
+    JMSServerKrytyczne:
+      PersistentStore: LabJmsStore
+      Target: cluster-1
+    JMSServerSzybkie:
+      PersistentStore: LabFileStore
+      Target: cluster-1
+  JMSSystemResource:
+    LabJmsModule:
+      Target: cluster-1
+      SubDeployment:
+        SubKrytyczne:
+          Target: JMSServerKrytyczne
+        SubSzybkie:
+          Target: JMSServerSzybkie
+      JmsResource:
+        ConnectionFactory:
+          LabCF:
+            JNDIName: jms/LabCF
+            DefaultTargetingEnabled: true
+        UniformDistributedQueue:
+          Zamowienia:
+            JNDIName: jms/Zamowienia
+            SubDeploymentName: SubKrytyczne
+          Zdarzenia:
+            JNDIName: jms/Zdarzenia
+            SubDeploymentName: SubSzybkie

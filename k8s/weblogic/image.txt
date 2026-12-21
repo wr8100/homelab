@@ -1,0 +1,1 @@
+container-registry.oracle.com/middleware/weblogic:14.1.2.0-generic-jdk21-ol9-250424

@@ -1,0 +1,14 @@
+# Zmienne dla roli freeipa.ansible_freeipa.ipaserver
+ipaserver_domain: "{{ lab_domain }}"
+ipaserver_realm: "{{ lab_realm }}"
+ipaadmin_password: "{{ vault_ipaadmin_password }}"
+ipadm_password: "{{ vault_ipadm_password }}"
+
+# Zintegrowany DNS: IdM staje się serwerem DNS dla lab.internal,
+# zapytania o resztę świata przekazuje do dnsmasq libvirta.
+ipaserver_setup_dns: true
+ipaserver_forwarders: ["{{ lab_gateway }}"]
+ipaserver_auto_reverse: true
+# dnsmasq libvirta nie obsługuje DNSSEC – bez tego walidacja odrzucałaby odpowiedzi
+ipaserver_no_dnssec_validation: true
+ipaserver_setup_firewalld: true

@@ -1,0 +1,34 @@
+- name: Serwer Red Hat IdM ze zintegrowanym DNS
+  hosts: ipaserver
+  become: true
+  roles:
+    - role: freeipa.ansible_freeipa.ipaserver
+      state: present
+
+- name: Strefy i rekordy DNS labu
+  hosts: ipaserver
+  become: true
+  tasks:
+    - name: Strefa odwrotna dla sieci labu (PTR aktualizowane automatycznie przez klientów)
+      freeipa.ansible_freeipa.ipadnszone:
+        ipaadmin_password: "{{ ipaadmin_password }}"
+        name_from_ip: "{{ lab_network }}"
+        dynamic_update: true
+        allow_sync_ptr: true
+
+    - name: Strefa lab.internal synchronizuje PTR przy zmianie rekordów A
+      freeipa.ansible_freeipa.ipadnszone:
+        ipaadmin_password: "{{ ipaadmin_password }}"
+        name: "{{ lab_domain }}"
+        allow_sync_ptr: true
+
+    - name: Rekordy A i PTR maszyn labu
+      freeipa.ansible_freeipa.ipadnsrecord:
+        ipaadmin_password: "{{ ipaadmin_password }}"
+        zone_name: "{{ lab_domain }}"
+        name: "{{ item.name }}"
+        a_ip_address: "{{ item.ip }}"
+        create_reverse: true
+      loop: "{{ lab_dns_records }}"
+      loop_control:
+        label: "{{ item.name }} -> {{ item.ip }}"

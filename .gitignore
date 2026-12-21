@@ -1,0 +1,17 @@
+.env
+*.qcow2
+*.iso
+*.swp
+*~
+infra/tofu/.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+tfplan
+kubeconfig*
+*.kubeconfig 
+.vault_pass*
+*.pem
+# kolekcje Ansible instalowane z ansible/requirements.yml
+ansible/collections/
+k8s/weblogic/weblogic-deploy/
