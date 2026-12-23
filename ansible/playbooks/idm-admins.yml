@@ -1,0 +1,39 @@
+# Osobiste konto administratora w IdM zamiast kont lokalnych: jeden klucz SSH i sudo na
+# wszystkich maszynach, dostęp odbierany w jednym miejscu. Lokalne konto mac zostaje awaryjne.
+# Działa przez API IdM z dowolnego klienta, więc nie wymaga SSH do idm1.
+- name: Administratorzy labu w IdM
+  hosts: "{{ idm_api_host | default('ipaserver') }}"
+  become: true
+  gather_facts: false
+  vars:
+    idm_context: "{{ 'server' if 'ipaserver' in group_names else 'client' }}"
+  tasks:
+    - name: Konto
+      freeipa.ansible_freeipa.ipauser:
+        ipaadmin_password: "{{ vault_ipaadmin_password }}"
+        ipaapi_context: "{{ idm_context }}"
+        name: "{{ vault_lab_admin_user }}"
+        first: "{{ vault_lab_admin_first }}"
+        last: "{{ vault_lab_admin_last }}"
+        sshpubkey: "{{ lookup('ansible.builtin.file', '~/.ssh/id_ed25519.pub') }}"
+
+    - name: Grupa administratorów maszyn
+      freeipa.ansible_freeipa.ipagroup:
+        ipaadmin_password: "{{ vault_ipaadmin_password }}"
+        ipaapi_context: "{{ idm_context }}"
+        name: labadmins
+        description: Pełne sudo na maszynach labu
+        user: ["{{ vault_lab_admin_user }}"]
+
+    # Bez hasła, tak jak lokalne mac: konto loguje się tylko kluczem
+    - name: Reguła sudo dla grupy
+      freeipa.ansible_freeipa.ipasudorule:
+        ipaadmin_password: "{{ vault_ipaadmin_password }}"
+        ipaapi_context: "{{ idm_context }}"
+        name: labadmins-all
+        group: [labadmins]
+        hostcategory: all
+        cmdcategory: all
+        runasusercategory: all
+        runasgroupcategory: all
+        sudooption: ["!authenticate"]

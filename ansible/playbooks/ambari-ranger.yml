@@ -103,12 +103,12 @@
       loop_control:
         label: "{{ item.name }}"
 
-    - name: Grupa analitycy (anna należy, jan nie)
+    - name: Grupa analitycy (anna i administrator labu należą, jan nie)
       freeipa.ansible_freeipa.ipagroup:
         ipaadmin_password: "{{ ipaadmin_password }}"
         ipaapi_context: client
         name: analitycy
-        user: [anna]
+        user: "{{ ['anna'] + ([vault_lab_admin_user] if vault_lab_admin_user is defined else []) }}"
 
 - name: Ranger w Ambari
   hosts: ambari_server

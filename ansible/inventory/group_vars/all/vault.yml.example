@@ -14,3 +14,7 @@ vault_ranger_ldap_password: "<haslo-konta-LDAP-Rangera>"
 vault_ambari_demo_password: "<haslo-kont-demo>"
 # Baza metastore Hive (PostgreSQL na am1)
 vault_hive_db_password: "<haslo-bazy-Hive>"
+# Osobiste konto administratora labu w IdM (playbooks/idm-admins.yml)
+vault_lab_admin_user: "<login>"
+vault_lab_admin_first: "<imie>"
+vault_lab_admin_last: "<nazwisko>"
