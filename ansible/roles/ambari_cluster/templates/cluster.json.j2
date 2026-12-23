@@ -1,0 +1,12 @@
+{#- default_password trafia do nieużywanych haseł wtyczek Rangera, dlatego jest losowe -#}
+{
+  "blueprint": "lab-hadoop",
+  "repository_version": "{{ odp_version }}",
+  "config_recommendation_strategy": "ALWAYS_APPLY_DONT_OVERRIDE_CUSTOM_VALUES",
+  "default_password": "{{ lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_letters', 'digits']) }}",
+  "host_groups": [
+    { "name": "master",   "hosts": [ { "fqdn": "{{ groups['ambari_server'][0] }}" } ] },
+    { "name": "worker_1", "hosts": [ { "fqdn": "{{ groups['ambari_workers'][0] }}" } ] },
+    { "name": "worker_2", "hosts": [ { "fqdn": "{{ groups['ambari_workers'][1] }}" } ] }
+  ]
+}

@@ -70,12 +70,23 @@ flowchart TB
 | sat1 | 10.10.10.15 | 4 / 10 GB | Foreman + Katello (Satellite upstream) |
 | nfs1 | 10.10.10.16 | 1 / 2 GB | NFSv4-only export for Kubernetes nodes |
 | k1–k3 | 10.10.10.21–23 | 2 / 6 GB each | kubeadm control plane + worker, keepalived + HAProxy |
+| am1 | 10.10.10.51 | 2 / 8 GB | Ambari Server, PostgreSQL, HDFS/YARN masters |
+| aw1–aw2 | 10.10.10.52–53 | 2 / 6 GB each | DataNode, NodeManager, ZooKeeper |
 
-The memory budget is tight on purpose: the Kubernetes set (idm1, nfs1, k1–k3)
-and the Satellite set (idm1, sat1) do not run at the same time. A helper script
+The memory budget is tight on purpose: the Kubernetes set (idm1, nfs1, k1–k3),
+the Satellite set (idm1, sat1) and the Hadoop set (idm1, am1, aw1–aw2) do not
+run at the same time. A helper script
 (`infra/host/lab.sh`) starts and stops them in dependency order (IdM first for
-DNS, NFS before nodes, waits for the API `/readyz`) and refuses to start both
+DNS, NFS before nodes, waits for the API `/readyz`) and refuses to start two
 sets together.
+
+### Hadoop cluster
+
+`am1`, `aw1` and `aw2` run HDFS, YARN and ZooKeeper managed by Apache Ambari 3
+(ODP distribution). The cluster is built from a blueprint over the Ambari REST
+API. Service identities and keytabs come from the existing IdM, and Apache
+Ranger takes users, groups and logins from IdM over LDAPS. Kerberos answers who
+the user is, Ranger decides what they may do and keeps the audit trail.
 
 ### Networks
 
@@ -164,8 +175,8 @@ Every Helm chart and container image version is pinned in a `*version.txt` or
 ```
 ansible/
   inventory/        hosts, group_vars (network, DNS records as code, versions, vault.yml.example)
-  playbooks/        site.yml = idm + base + ipaclient + k8s-nodes + k8s-lb + k8s-cluster; nfs.yml
-  roles/            base, k8s_node, k8s_lb (keepalived + HAProxy), k8s_cluster (kubeadm), nfs_server
+  playbooks/        site.yml = idm + base + ipaclient + k8s-nodes + k8s-lb + k8s-cluster; nfs.yml; ambari*.yml (Hadoop)
+  roles/            base, k8s_node, k8s_lb (keepalived + HAProxy), k8s_cluster (kubeadm), nfs_server, ambari_*
 infra/
   libvirt/          lab network definition, create/destroy scripts for the IdM VM
   tofu/             OpenTofu: VMs, disks with backing images, cloud-init templates

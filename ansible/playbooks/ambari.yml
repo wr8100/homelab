@@ -1,0 +1,26 @@
+# Ambari Server na am1 i agenci na wszystkich węzłach.
+- import_playbook: ambari-prepare.yml
+
+# gpgcheck wyłączony: Acceldata publikuje niepodpisane paczki
+- name: Repozytorium Ambari na wszystkich węzłach
+  hosts: ambari
+  become: true
+  tasks:
+    - name: Plik repozytorium
+      ansible.builtin.yum_repository:
+        name: ambari
+        description: Ambari {{ ambari_version }} (ODP)
+        baseurl: "{{ ambari_repo_url }}"
+        gpgcheck: false
+
+- name: Ambari Server
+  hosts: ambari_server
+  become: true
+  roles:
+    - ambari_server
+
+- name: Agenci Ambari
+  hosts: ambari
+  become: true
+  roles:
+    - ambari_agent

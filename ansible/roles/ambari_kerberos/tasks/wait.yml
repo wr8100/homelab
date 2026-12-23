@@ -1,0 +1,17 @@
+---
+# Czeka na koniec operacji Ambari; ambari_op = wynik wywołania, które ją zleciło
+- name: "Koniec operacji: {{ ambari_op_name }}"
+  ansible.builtin.uri:
+    url: "{{ ambari_cluster_api }}/requests/{{ (ambari_op.content | from_json).Requests.id }}?fields=Requests/request_status"
+  register: ambari_op_state
+  until: (ambari_op_state.content | from_json).Requests.request_status in ['COMPLETED', 'FAILED', 'ABORTED', 'TIMEDOUT']
+  retries: 120
+  delay: 15
+  when: ambari_op.status == 202
+
+- name: "Wynik operacji: {{ ambari_op_name }}"
+  ansible.builtin.assert:
+    that: (ambari_op_state.content | from_json).Requests.request_status == 'COMPLETED'
+    fail_msg: "Operacja nie powiodła się, szczegóły w panelu Ambari (operacje w tle)"
+    quiet: true
+  when: ambari_op.status == 202

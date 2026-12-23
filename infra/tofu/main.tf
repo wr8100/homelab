@@ -100,6 +100,11 @@ resource "libvirt_cloudinit_disk" "seed" {
 # ISO cloud-init jako wolumen w puli – zostaje podpięte do maszyny
 
 resource "libvirt_volume" "seed" {
+  # Plik źródłowy ISO leży w /tmp i znika po restarcie laptopa. Bez tego OpenTofu
+  # odtwarzałby ISO istniejących maszyn, a cloud-init czyta je tylko przy pierwszym starcie.
+  lifecycle {
+    ignore_changes = [create]
+  }
 
   for_each = local.vms
 
@@ -170,7 +175,7 @@ resource "libvirt_domain" "vm" {
 
         device = "disk"
 
-        driver = { name = "qemu", type = "qcow2" }
+        driver = { name = "qemu", type = "qcow2", discard = each.value.discard ? "unmap" : null }
 
         target = { dev = "vda", bus = "virtio" }
 

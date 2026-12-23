@@ -1,0 +1,70 @@
+# Klaster Hadoop zarządzany przez Ambari, dystrybucja ODP (Acceldata Open Source Data Platform):
+# otwarty odpowiednik HDP, z publicznym repozytorium dnf dla RHEL 9
+ambari_server_host: am1.lab.internal
+
+# Połączenie po adresie: systemd-resolved na laptopie potrafi zapamiętać brak rekordu węzła
+ansible_host: "{{ (lab_dns_records | selectattr('name', 'equalto', inventory_hostname_short) | first).ip }}"
+ambari_version: 3.0.0.1-1
+odp_stack_version: "3.3"
+odp_version: 3.3.6.4-1
+ambari_cluster_name: lab
+
+ambari_repo_url: "https://mirror.odp.acceldata.dev/v2/ambari/python3/jdk17/{{ ambari_version }}/releases/rhel9/"
+# Definicja wersji (VDF): lista usług i adresy repozytoriów, które Ambari zakłada na węzłach
+odp_vdf_url: "https://mirror.odp.acceldata.dev/ODP/ODP-VDF/ODP-{{ odp_version }}.xml"
+
+# Ambari i usługi Hadoop w tym wydaniu ODP działają na JDK 17
+ambari_java_home: /usr/lib/jvm/java-17-openjdk
+ambari_server_heap_mb: 1024
+
+ambari_db_name: ambari
+ambari_db_user: ambari
+ambari_db_password: "{{ vault_ambari_db_password }}"
+ambari_admin_password: "{{ vault_ambari_admin_password }}"
+
+# Ruch między węzłami klastra jest zaufany (strefa trusted), bo Hadoop używa wielu
+# portów, także losowych. Z zewnątrz otwarte są tylko panele WWW.
+ambari_node_ips: "{{ lab_dns_records | selectattr('name', 'in', groups['ambari'] | map('split', '.') | map('first') | list) | map(attribute='ip') | list }}"
+ambari_ui_ports:
+  - 8080/tcp    # Ambari
+  - 50070/tcp   # NameNode
+  - 50090/tcp   # SecondaryNameNode
+  - 50075/tcp   # DataNode
+  - 8088/tcp    # ResourceManager
+  - 1022/tcp    # DataNode po włączeniu Kerberosa (port uprzywilejowany)
+  - 8042/tcp    # NodeManager
+  - 8188/tcp    # Timeline Server
+  - 19888/tcp   # MapReduce JobHistory
+  - 6080/tcp    # Ranger Admin
+  - 8886/tcp    # Solr (audyt Rangera)
+
+# Minimum na dysku laptopa przed instalacją usług (ambari-cluster.yml)
+ambari_min_free_gb: 18
+
+# Kerberos z IdM: serwer KDC i grupa kont, które Ambari zakłada w IdM (hdfs-lab, yarn-ats-lab...)
+ambari_kdc_host: idm1.lab.internal
+ambari_ipa_group: ambari-managed-principals
+
+# Ranger: użytkownicy, grupy i logowanie z LDAP w IdM, audyt w Solr
+ranger_db_password: "{{ vault_ranger_db_password }}"
+ranger_admin_password: "{{ vault_ranger_admin_password }}"
+ranger_host: am1.lab.internal
+ranger_solr_host: aw1.lab.internal
+ranger_ldap_url: "ldaps://{{ ambari_kdc_host }}:636"
+ranger_ldap_base: "dc={{ lab_domain | replace('.', ',dc=') }}"
+ranger_ldap_users: "cn=users,cn=accounts,{{ ranger_ldap_base }}"
+ranger_ldap_groups: "cn=groups,cn=accounts,{{ ranger_ldap_base }}"
+ranger_ldap_bind_dn: "uid=ranger,cn=sysaccounts,cn=etc,{{ ranger_ldap_base }}"
+ranger_ldap_password: "{{ vault_ranger_ldap_password }}"
+# Ranger ma własne konto admin i sprawdza je najpierw w LDAP. Bez wykluczenia każde takie
+# logowanie to nieudana próba na koncie admin w IdM, które po 6 próbach się blokuje.
+# Wzorzec DN wskazuje więc celowo na nieistniejący kontener, a logowanie idzie przez filtr.
+ranger_ldap_auth_props:
+  ranger.ldap.user.dnpattern: "uid={0},cn=nieuzywane,{{ ranger_ldap_base }}"
+  # Baza tylko z kontami: w całym drzewie IdM ten sam użytkownik jest też w cn=compat
+  ranger.ldap.base.dn: "{{ ranger_ldap_users }}"
+  ranger.ldap.user.searchfilter: "(&(uid={0})(!(uid=admin)))"
+  ranger.ldap.group.searchfilter: "(member={0})"
+
+# Konta usług, które wskazują domyślne polityki Rangera (także usług, których tu jeszcze nie ma)
+ranger_service_users: [hdfs, yarn, yarn-ats, mapred, ambari-qa, hadoop, rangerlookup, hbase, kms, hive, impala, om, spark, kafka, livy, zeppelin, atlas, knox]

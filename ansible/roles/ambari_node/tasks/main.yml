@@ -1,0 +1,56 @@
+---
+- name: SELinux w trybie permissive (Ambari nie ma własnej polityki; naruszenia zostają w audit.log)
+  ansible.posix.selinux:
+    policy: targeted
+    state: permissive
+
+- name: Węzły klastra w strefie trusted
+  ansible.posix.firewalld:
+    zone: trusted
+    source: "{{ item }}"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ ambari_node_ips }}"
+
+- name: Panele WWW dostępne z sieci labu
+  ansible.posix.firewalld:
+    port: "{{ item }}"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ ambari_ui_ports }}"
+
+# Paczki HDFS wymagają libtirpc-devel, a ten jest tylko w CRB
+- name: Repozytorium CodeReady Builder
+  community.general.rhsm_repository:
+    name: codeready-builder-for-rhel-9-x86_64-rpms
+    state: enabled
+
+# Python 3.11 obok systemowego 3.9: Ambari używa go przez ambari-python-wrap.
+# Domyślnego /usr/bin/python3 nie zmieniamy, bo korzysta z niego dnf.
+- name: Java 17, Python 3.11 i zależności
+  ansible.builtin.dnf:
+    name:
+      - java-17-openjdk-devel
+      - python3.11
+      - initscripts
+      - chkconfig
+      - tar
+      - unzip
+    state: present
+
+- name: Cotygodniowe oddawanie wolnego miejsca na dysk laptopa
+  ansible.builtin.systemd_service:
+    name: fstrim.timer
+    state: started
+    enabled: true
+
+# Porty HDFS leżą w zakresie portów tymczasowych (32768-60999). Bez rezerwacji jądro może oddać
+# np. 50070 połączeniu wychodzącemu i NameNode nie wstanie po restarcie („Port in use”).
+- name: Rezerwacja portów HDFS
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_local_reserved_ports
+    value: "50010,50020,50070,50075,50090,50470,50475"
+    sysctl_file: /etc/sysctl.d/99-hadoop.conf
+    reload: true

@@ -1,5 +1,5 @@
 - name: Konfiguracja bazowa wszystkich maszyn
-  hosts: all
+  hosts: all:!ambari   # Ambari ma własny playbook (ambari.yml), bo nie działa razem z k8s
   become: true
   roles:
     - base

@@ -1,0 +1,117 @@
+# Ranger z użytkownikami z IdM (po ambari-kerberos.yml).
+- name: Panele WWW Rangera dostępne z sieci labu
+  hosts: ambari
+  become: true
+  tasks:
+    - name: Porty paneli
+      ansible.posix.firewalld:
+        port: "{{ item }}"
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ ambari_ui_ports }}"
+
+- name: Baza Rangera, konto LDAP i konta demonstracyjne
+  hosts: ambari_server
+  become: true
+  tasks:
+    - name: Dostęp Rangera do bazy, tylko lokalnie
+      ansible.builtin.blockinfile:
+        path: /var/lib/pgsql/data/pg_hba.conf
+        insertbefore: BOF
+        marker: "# {mark} ANSIBLE MANAGED BLOCK RANGER"
+        block: |
+          host ranger rangeradmin 127.0.0.1/32 scram-sha-256
+          host ranger rangeradmin ::1/128 scram-sha-256
+      register: ranger_hba
+
+    - name: Przeładowanie reguł dostępu
+      ansible.builtin.systemd_service:
+        name: postgresql
+        state: reloaded
+      when: ranger_hba is changed
+
+    - name: Czy baza Rangera istnieje
+      ansible.builtin.command:
+        cmd: psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'ranger'"
+        chdir: /
+      become_user: postgres
+      register: ranger_db_exists
+      changed_when: false
+
+    - name: Użytkownik i baza Rangera
+      ansible.builtin.command:
+        cmd: psql -v ON_ERROR_STOP=1
+        chdir: /
+        stdin: |
+          CREATE ROLE rangeradmin LOGIN PASSWORD '{{ ranger_db_password }}';
+          CREATE DATABASE ranger OWNER rangeradmin;
+      become_user: postgres
+      no_log: true
+      changed_when: true
+      when: ranger_db_exists.stdout | trim != '1'
+
+    - name: Sterownik JDBC PostgreSQL dla usług
+      ansible.builtin.command: >-
+        ambari-server setup --jdbc-db=postgres
+        --jdbc-driver=/usr/lib/ambari-server/postgresql-42.3.9.jar
+      args:
+        creates: /var/lib/ambari-server/resources/postgresql-42.3.9.jar
+
+    - name: Narzędzia LDAP
+      ansible.builtin.dnf:
+        name: openldap-clients
+        state: present
+
+    - name: Czy konto LDAP Rangera działa
+      ansible.builtin.command: ldapwhoami -x -H {{ ranger_ldap_url }} -D {{ ranger_ldap_bind_dn }} -w {{ ranger_ldap_password }}
+      register: ranger_ldap_check
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    # Konto systemowe IdM: tylko do odczytu LDAP, bez Kerberosa i bez logowania do maszyn
+    - name: Konto systemowe Rangera w IdM
+      ansible.builtin.command:
+        cmd: ldapadd -x -H {{ ranger_ldap_url }} -D "cn=Directory Manager" -w {{ vault_ipadm_password }}
+        stdin: |
+          dn: {{ ranger_ldap_bind_dn }}
+          objectClass: account
+          objectClass: simpleSecurityObject
+          uid: ranger
+          userPassword: {{ ranger_ldap_password }}
+          passwordExpirationTime: 20380119031407Z
+          nsIdleTimeout: 0
+      no_log: true
+      changed_when: true
+      when: ranger_ldap_check.rc != 0
+
+    - name: Konta demonstracyjne w IdM
+      freeipa.ansible_freeipa.ipauser:
+        ipaadmin_password: "{{ ipaadmin_password }}"
+        ipaapi_context: client
+        name: "{{ item.name }}"
+        first: "{{ item.first }}"
+        last: Demo
+        password: "{{ vault_ambari_demo_password }}"
+        update_password: on_create
+        # Hasło nadane przez admina wygasa od razu; domyślna polityka IdM pozwala na 90 dni
+        passwordexpiration: "{{ '%Y-%m-%d 00:00:00' | strftime(now().timestamp() + 80 * 86400) }}"
+      loop:
+        - { name: anna, first: Anna }
+        - { name: jan, first: Jan }
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Grupa analitycy (anna należy, jan nie)
+      freeipa.ansible_freeipa.ipagroup:
+        ipaadmin_password: "{{ ipaadmin_password }}"
+        ipaapi_context: client
+        name: analitycy
+        user: [anna]
+
+- name: Ranger w Ambari
+  hosts: ambari_server
+  gather_facts: false
+  roles:
+    - ambari_ranger

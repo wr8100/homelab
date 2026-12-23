@@ -1,0 +1,151 @@
+---
+- name: Wspólne parametry API Ambari
+  ansible.builtin.set_fact:
+    ambari_cluster_api: "http://{{ ambari_server_host }}:8080/api/v1/clusters/{{ ambari_cluster_name }}"
+    ambari_stack_api: "http://{{ ambari_server_host }}:8080/api/v1/stacks/ODP/versions/{{ odp_stack_version }}"
+
+- name: Operacje na API
+  module_defaults:
+    ansible.builtin.uri:
+      user: admin
+      password: "{{ ambari_admin_password }}"
+      force_basic_auth: true
+      return_content: true
+      body_format: json
+      headers:
+        X-Requested-By: ansible
+      status_code: [200, 201, 202]
+  block:
+    - name: Stan klastra
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}?fields=Clusters/security_type,services/ServiceInfo/service_name"
+      register: ambari_cluster_state
+
+    - name: Włączenie Kerberosa
+      when: (ambari_cluster_state.content | from_json).Clusters.security_type != 'KERBEROS'
+      block:
+        - name: Usługa KERBEROS i jej klient na wszystkich węzłach
+          when: "'KERBEROS' not in (ambari_cluster_state.content | from_json).services | map(attribute='ServiceInfo.service_name') | list"
+          block:
+            - name: Usługa KERBEROS
+              ansible.builtin.uri:
+                url: "{{ ambari_cluster_api }}/services/KERBEROS"
+                method: POST
+
+            - name: Komponent KERBEROS_CLIENT
+              ansible.builtin.uri:
+                url: "{{ ambari_cluster_api }}/services/KERBEROS/components/KERBEROS_CLIENT"
+                method: POST
+
+            - name: KERBEROS_CLIENT na węzłach
+              ansible.builtin.uri:
+                url: "{{ ambari_cluster_api }}/hosts/{{ item }}/host_components/KERBEROS_CLIENT"
+                method: POST
+              loop: "{{ groups['ambari'] }}"
+
+        - name: Domyślne ustawienia Kerberosa z definicji stosu
+          ansible.builtin.uri:
+            url: "{{ ambari_stack_api }}/services/KERBEROS/configurations?fields=StackConfigurations/type,StackConfigurations/property_value"
+          register: ambari_krb_defaults
+
+        # krb5.conf należy do klienta IdM, więc Ambari go nie nadpisuje
+        - name: Ustawienia dla IdM
+          ansible.builtin.uri:
+            url: "{{ ambari_cluster_api }}"
+            method: PUT
+            body:
+              - Clusters:
+                  desired_config:
+                    type: kerberos-env
+                    tag: "idm-{{ now(utc=true).strftime('%s') }}"
+                    properties: "{{ ambari_krb_props | selectattr('type', 'equalto', 'kerberos-env.xml') | items2dict(key_name='property_name', value_name='property_value') | combine(ambari_krb_env) }}"
+              - Clusters:
+                  desired_config:
+                    type: krb5-conf
+                    tag: "idm-{{ now(utc=true).strftime('%s') }}"
+                    properties: "{{ ambari_krb_props | selectattr('type', 'equalto', 'krb5-conf.xml') | items2dict(key_name='property_name', value_name='property_value') | combine({'manage_krb5_conf': 'false', 'domains': lab_domain ~ ',.' ~ lab_domain}) }}"
+          vars:
+            ambari_krb_props: "{{ (ambari_krb_defaults.content | from_json)['items'] | map(attribute='StackConfigurations') | list }}"
+            ambari_krb_env:
+              kdc_type: ipa
+              realm: "{{ lab_realm }}"
+              kdc_hosts: "{{ ambari_kdc_host }}"
+              master_kdc: "{{ ambari_kdc_host }}"
+              admin_server_host: "{{ ambari_kdc_host }}"
+              ipa_user_group: "{{ ambari_ipa_group }}"
+              install_packages: "false"
+
+        - name: Instalacja klientów Kerberosa
+          ansible.builtin.uri:
+            url: "{{ ambari_cluster_api }}/services/KERBEROS"
+            method: PUT
+            body:
+              ServiceInfo:
+                state: INSTALLED
+          register: ambari_op
+
+        - name: Czekanie na instalację
+          ansible.builtin.include_tasks: wait.yml
+          vars:
+            ambari_op_name: instalacja klientów Kerberosa
+
+        - name: Zatrzymanie usług
+          ansible.builtin.uri:
+            url: "{{ ambari_cluster_api }}/services?ServiceInfo/state=STARTED"
+            method: PUT
+            body:
+              RequestInfo:
+                context: Zatrzymanie usług przed włączeniem Kerberosa
+              Body:
+                ServiceInfo:
+                  state: INSTALLED
+          register: ambari_op
+
+        - name: Czekanie na zatrzymanie
+          ansible.builtin.include_tasks: wait.yml
+          vars:
+            ambari_op_name: zatrzymanie usług
+
+        # temporary: hasło zostaje tylko w pamięci serwera Ambari i samo wygasa
+        - name: Konto administratora IdM dla Ambari
+          ansible.builtin.uri:
+            url: "{{ ambari_cluster_api }}/credentials/kdc.admin.credential"
+            method: POST
+            body:
+              Credential:
+                principal: "admin@{{ lab_realm }}"
+                key: "{{ ipaadmin_password }}"
+                type: temporary
+          no_log: true
+
+        - name: Konta, keytaby i konfiguracja usług
+          ansible.builtin.uri:
+            url: "{{ ambari_cluster_api }}"
+            method: PUT
+            timeout: 300
+            body:
+              Clusters:
+                security_type: KERBEROS
+          register: ambari_op
+
+        - name: Czekanie na keytaby
+          ansible.builtin.include_tasks: wait.yml
+          vars:
+            ambari_op_name: konta i keytaby
+
+    - name: Start usług
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/services?ServiceInfo/state=INSTALLED"
+        method: PUT
+        body:
+          RequestInfo:
+            context: Start usług
+          Body:
+            ServiceInfo:
+              state: STARTED
+      register: ambari_op
+
+    - name: Czekanie na start
+      ansible.builtin.include_tasks: wait.yml
+      vars:
+        ambari_op_name: start usług

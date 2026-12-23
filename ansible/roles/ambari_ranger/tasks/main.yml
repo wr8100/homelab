@@ -1,0 +1,237 @@
+---
+- name: Wspólne parametry API Ambari
+  ansible.builtin.set_fact:
+    ambari_cluster_api: "http://{{ ambari_server_host }}:8080/api/v1/clusters/{{ ambari_cluster_name }}"
+
+- name: Operacje na API
+  module_defaults:
+    ansible.builtin.uri:
+      user: admin
+      password: "{{ ambari_admin_password }}"
+      force_basic_auth: true
+      return_content: true
+      body_format: json
+      headers:
+        X-Requested-By: ansible
+      status_code: [200, 201, 202]
+  block:
+    - name: Usługi w klastrze
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/services"
+      register: ambari_services
+
+    # Jedno wywołanie: rozmieszczenie, konta w IdM, keytaby, instalacja i start
+    - name: Dodanie Rangera i Solr
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/services"
+        method: POST
+        timeout: 300
+        body: "{{ lookup('ansible.builtin.template', 'add-ranger.json.j2') }}"
+      register: ambari_op
+      no_log: true
+      when: "'RANGER' not in (ambari_services.content | from_json)['items'] | map(attribute='ServiceInfo.service_name') | list"
+
+    - name: Czekanie na Rangera
+      ansible.builtin.include_tasks: wait.yml
+      vars:
+        ambari_op_name: instalacja Rangera i Solr
+      when: ambari_op is not skipped
+
+    # Atlasa tu nie ma, więc Tagsync tylko zajmowałby pamięć
+    - name: Gdzie Ambari dołożył Tagsync
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/host_components?HostRoles/component_name=RANGER_TAGSYNC&fields=HostRoles/host_name"
+      register: ranger_tagsync
+
+    - name: Zatrzymanie Tagsync
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/hosts/{{ item }}/host_components/RANGER_TAGSYNC"
+        method: PUT
+        body:
+          HostRoles:
+            state: INSTALLED
+      loop: "{{ ranger_tagsync_hosts }}"
+      register: ranger_tagsync_stop
+
+    - name: Czekanie na zatrzymanie Tagsync
+      ansible.builtin.include_tasks: wait.yml
+      vars:
+        ambari_op_name: zatrzymanie Tagsync
+        ambari_op: "{{ ranger_tagsync_stop.results[0] }}"
+      when: ranger_tagsync_hosts | length > 0
+
+    - name: Usunięcie Tagsync
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/hosts/{{ item }}/host_components/RANGER_TAGSYNC"
+        method: DELETE
+      loop: "{{ ranger_tagsync_hosts }}"
+
+    # Usersync bierze użytkowników tylko z IdM, a konta usług Hadoopa są lokalne. Bez nich
+    # Ranger odrzuca (HTTP 400) rejestrację HDFS i YARN, bo domyślne polityki je wskazują.
+    - name: Konta w Rangerze
+      ansible.builtin.uri:
+        url: "http://{{ ranger_host }}:6080/service/xusers/users?pageSize=1000"
+        password: "{{ ranger_admin_password }}"
+        headers:
+          Accept: application/json
+      register: ranger_users
+
+    - name: Lokalne konta usług w Rangerze
+      ansible.builtin.uri:
+        url: "http://{{ ranger_host }}:6080/service/xusers/secure/users"
+        method: POST
+        password: "{{ ranger_admin_password }}"
+        headers:
+          Accept: application/json
+          X-XSRF-HEADER: ansible
+        body:
+          name: "{{ item }}"
+          firstName: "{{ item }}"
+          description: Konto usługi Hadoop
+          password: "{{ lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_letters', 'digits']) }}1aA"
+          userRoleList: [ROLE_USER]
+          groupIdList: []
+          status: 1
+      loop: "{{ ranger_service_users | difference((ranger_users.content | from_json).vXUsers | map(attribute='name') | list) }}"
+      changed_when: true
+
+    # Przełącznik w ranger-env nie wystarcza: panel sam uzupełnia resztę, przez API trzeba ją podać
+    - name: Wtyczki Rangera w HDFS i YARN
+      ansible.builtin.include_tasks: config.yml
+      vars:
+        ambari_cfg_type: "{{ ranger_cfg.type }}"
+        ambari_cfg_props: "{{ ranger_cfg.props }}"
+      loop:
+        - type: ranger-env
+          props: { ranger-hdfs-plugin-enabled: "Yes", ranger-yarn-plugin-enabled: "Yes" }
+        - type: ranger-admin-site
+          props: "{{ ranger_ldap_auth_props }}"
+        - type: ranger-ugsync-site
+          props: { ranger.usersync.ldap.user.searchfilter: "(!(uid=admin))" }
+        - type: ranger-hdfs-plugin-properties
+          props: { ranger-hdfs-plugin-enabled: "Yes" }
+        - type: hdfs-site
+          props:
+            dfs.namenode.inode.attributes.provider.class: org.apache.ranger.authorization.hadoop.RangerHdfsAuthorizer
+        - type: ranger-hdfs-security
+          props: { ranger.plugin.hdfs.policy.rest.url: "http://{{ ranger_host }}:6080" }
+        - type: ranger-hdfs-audit
+          props: "{{ ranger_audit_props }}"
+        - type: ranger-yarn-plugin-properties
+          props: { ranger-yarn-plugin-enabled: "Yes" }
+        - type: yarn-site
+          props:
+            yarn.acl.enable: "true"
+            yarn.authorization-provider: org.apache.ranger.authorization.yarn.authorizer.RangerYarnAuthorizer
+        - type: ranger-yarn-security
+          props: { ranger.plugin.yarn.policy.rest.url: "http://{{ ranger_host }}:6080" }
+        - type: ranger-yarn-audit
+          props: "{{ ranger_audit_props }}"
+      loop_control:
+        loop_var: ranger_cfg
+        label: "{{ ranger_cfg.type }}"
+
+    - name: Składniki z nieaktualną konfiguracją
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/host_components?HostRoles/stale_configs=true&fields=HostRoles/component_name"
+      register: ranger_stale
+
+    - name: Restart składników ze zmienioną konfiguracją
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/requests"
+        method: POST
+        body:
+          RequestInfo:
+            command: RESTART
+            context: Restart po zmianie konfiguracji Rangera
+            operation_level: host_component
+          Requests/resource_filters:
+            - hosts_predicate: "HostRoles/stale_configs=true&HostRoles/cluster_name={{ ambari_cluster_name }}"
+      register: ambari_op
+      when: (ranger_stale.content | from_json)['items'] | length > 0
+
+    - name: Czekanie na restart
+      ansible.builtin.include_tasks: wait.yml
+      vars:
+        ambari_op_name: restart po włączeniu wtyczek
+      when: ambari_op is not skipped
+
+    # Ambari rejestruje usługę w Rangerze przy starcie NameNode i ResourceManagera
+    - name: Usługi zarejestrowane w Rangerze
+      ansible.builtin.uri:
+        url: "http://{{ ranger_host }}:6080/service/public/v2/api/service"
+        password: "{{ ranger_admin_password }}"
+        headers:
+          Accept: application/json
+      register: ranger_services
+
+    # Skrypty Ambari pomijają rejestrację, gdy istnieje plik z zapamiętaną polityką
+    - name: Usunięcie zapamiętanych polityk niezarejestrowanych usług
+      ansible.builtin.file:
+        path: "/etc/ranger/{{ ambari_cluster_name }}_{{ item }}/policycache/{{ item | replace('hadoop', 'hdfs') }}_{{ ambari_cluster_name }}_{{ item }}.json"
+        state: absent
+      become: true
+      loop: [hadoop, yarn]
+      when: ambari_cluster_name ~ '_' ~ item not in (ranger_services.content | from_json) | map(attribute='name') | list
+
+    - name: Ponowny start NameNode i ResourceManagera, gdy brakuje rejestracji
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/requests"
+        method: POST
+        body:
+          RequestInfo:
+            command: RESTART
+            context: Rejestracja HDFS i YARN w Rangerze
+            operation_level: host_component
+          Requests/resource_filters:
+            - { service_name: HDFS, component_name: NAMENODE, hosts: "{{ ambari_server_host }}" }
+            - { service_name: YARN, component_name: RESOURCEMANAGER, hosts: "{{ ambari_server_host }}" }
+      register: ambari_op
+      when: "[ambari_cluster_name ~ '_hadoop', ambari_cluster_name ~ '_yarn'] | difference((ranger_services.content | from_json) | map(attribute='name') | list) | length > 0"
+
+    - name: Czekanie na rejestrację
+      ansible.builtin.include_tasks: wait.yml
+      vars:
+        ambari_op_name: rejestracja HDFS i YARN w Rangerze
+      when: ambari_op is not skipped
+
+    - name: Polityki HDFS
+      ansible.builtin.uri:
+        url: "http://{{ ranger_host }}:6080/service/public/v2/api/service/{{ ambari_cluster_name }}_hadoop/policy"
+        password: "{{ ranger_admin_password }}"
+        headers:
+          Accept: application/json
+      register: ranger_policies
+
+    # Przykład: katalog ma w HDFS prawa 700, a grupa z IdM dostaje odczyt tylko z polityki
+    - name: Polityka wsad-analitycy (odczyt /data/wsad dla grupy analitycy)
+      ansible.builtin.uri:
+        url: "http://{{ ranger_host }}:6080/service/public/v2/api/policy"
+        method: POST
+        password: "{{ ranger_admin_password }}"
+        headers:
+          Accept: application/json
+          X-XSRF-HEADER: ansible
+        body:
+          service: "{{ ambari_cluster_name }}_hadoop"
+          name: wsad-analitycy
+          isEnabled: true
+          isAuditEnabled: true
+          resources:
+            path:
+              values: [/data/wsad]
+              isRecursive: true
+          policyItems:
+            - groups: [analitycy]
+              accesses:
+                - { type: read, isAllowed: true }
+                - { type: execute, isAllowed: true }
+      changed_when: true
+      when: "'wsad-analitycy' not in (ranger_policies.content | from_json) | map(attribute='name') | list"
+  vars:
+    ranger_tagsync_hosts: "{{ (ranger_tagsync.content | from_json)['items'] | map(attribute='HostRoles.host_name') | list }}"
+    ranger_audit_props:
+      xasecure.audit.destination.solr: "true"
+      xasecure.audit.destination.solr.zookeepers: "{{ groups['ambari'] | map('regex_replace', '$', ':2181') | join(',') }}/infra-solr"
+      xasecure.audit.destination.hdfs: "true"
+      xasecure.audit.destination.hdfs.dir: "hdfs://{{ ambari_server_host }}:8020/ranger/audit"

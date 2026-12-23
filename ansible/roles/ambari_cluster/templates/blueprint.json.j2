@@ -1,0 +1,72 @@
+{#-
+  Pamięć (MB) dobrana do VM 8/6/6 GB. Domyślne wartości stosu są na duże serwery:
+  sam wbudowany HBase usługi Timeline v2 dostałby 2 x 3,2 GB sterty.
+  Timeline v2 nie jest tu używany, ale stos wymaga komponentu TIMELINE_READER.
+  SecondaryNameNode stoi na workerze, żeby odciążyć am1.
+-#}
+{%- set clients = ['HDFS_CLIENT', 'YARN_CLIENT', 'MAPREDUCE2_CLIENT', 'ZOOKEEPER_CLIENT'] -%}
+{%- set worker = ['DATANODE', 'NODEMANAGER', 'ZOOKEEPER_SERVER'] + clients -%}
+{%- set master = ['NAMENODE', 'RESOURCEMANAGER', 'HISTORYSERVER', 'APP_TIMELINE_SERVER', 'TIMELINE_READER', 'ZOOKEEPER_SERVER'] + clients -%}
+{%- macro components(names) -%}
+[{% for n in names %}{"name": "{{ n }}"}{{ "" if loop.last else ", " }}{% endfor %}]
+{%- endmacro -%}
+{
+  "Blueprints": {
+    "blueprint_name": "lab-hadoop",
+    "stack_name": "ODP",
+    "stack_version": "{{ odp_stack_version }}"
+  },
+  "settings": [
+    { "recovery_settings": [ { "recovery_enabled": "true" } ] }
+  ],
+  "configurations": [
+    { "hadoop-env": { "properties": {
+        "hadoop_heapsize": "512",
+        "namenode_heapsize": "512",
+        "namenode_opt_newsize": "64",
+        "namenode_opt_maxnewsize": "64",
+        "dtnode_heapsize": "512"
+    } } },
+    { "hdfs-site": { "properties": {
+        "dfs.replication": "2",
+        "dfs.datanode.du.reserved": "26843545600"
+    } } },
+    { "zookeeper-env": { "properties": {
+        "zk_server_heapsize": "256m"
+    } } },
+    { "yarn-env": { "properties": {
+        "yarn_heapsize": "512",
+        "resourcemanager_heapsize": "512",
+        "nodemanager_heapsize": "512",
+        "apptimelineserver_heapsize": "512"
+    } } },
+    { "yarn-hbase-env": { "properties": {
+        "yarn_hbase_master_memory": "512",
+        "yarn_hbase_regionserver_memory": "1024"
+    } } },
+    { "yarn-site": { "properties": {
+        "yarn.nodemanager.resource.memory-mb": "2560",
+        "yarn.nodemanager.resource.cpu-vcores": "2",
+        "yarn.scheduler.minimum-allocation-mb": "256",
+        "yarn.scheduler.maximum-allocation-mb": "2560",
+        "yarn.scheduler.maximum-allocation-vcores": "2"
+    } } },
+    { "mapred-env": { "properties": {
+        "jobhistory_heapsize": "512"
+    } } },
+    { "mapred-site": { "properties": {
+        "yarn.app.mapreduce.am.resource.mb": "512",
+        "yarn.app.mapreduce.am.command-opts": "-Xmx410m",
+        "mapreduce.map.memory.mb": "512",
+        "mapreduce.map.java.opts": "-Xmx410m",
+        "mapreduce.reduce.memory.mb": "1024",
+        "mapreduce.reduce.java.opts": "-Xmx756m",
+        "mapreduce.task.io.sort.mb": "128"
+    } } }
+  ],
+  "host_groups": [
+    { "name": "master",   "cardinality": "1", "components": {{ components(master) }} },
+    { "name": "worker_1", "cardinality": "1", "components": {{ components(worker + ['SECONDARY_NAMENODE']) }} },
+    { "name": "worker_2", "cardinality": "1", "components": {{ components(worker) }} }
+  ]
+}

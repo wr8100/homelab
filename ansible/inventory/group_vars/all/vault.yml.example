@@ -3,3 +3,12 @@
 # i wpisujesz do niego te same klucze z własnymi hasłami (min. 8 znaków).
 vault_ipaadmin_password: "<haslo-admina-IdM>"
 vault_ipadm_password: "<haslo-Directory-Manager>"
+# Ambari: hasło użytkownika bazy PostgreSQL i hasło admina panelu.
+# Tylko litery i cyfry (hasło bazy trafia do SQL i do wiersza poleceń ambari-server setup).
+vault_ambari_db_password: "<haslo-bazy-Ambari>"
+vault_ambari_admin_password: "<haslo-admina-Ambari>"
+# Ranger: baza, konta wewnętrzne, konto LDAP w IdM; hasło kont demonstracyjnych anna i jan
+vault_ranger_db_password: "<haslo-bazy-Rangera>"
+vault_ranger_admin_password: "<haslo-admina-Rangera-litery-i-cyfry>"
+vault_ranger_ldap_password: "<haslo-konta-LDAP-Rangera>"
+vault_ambari_demo_password: "<haslo-kont-demo>"

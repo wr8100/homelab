@@ -1,0 +1,11 @@
+---
+- name: Restart postgresql
+  ansible.builtin.systemd_service:
+    name: postgresql
+    state: restarted
+
+- name: Restart ambari-server
+  ansible.builtin.systemd_service:
+    name: ambari-server
+    state: restarted
+    daemon_reload: true

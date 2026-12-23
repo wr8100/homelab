@@ -1,0 +1,10 @@
+# Przygotowanie węzłów: wymaga działającego idm1 i maszyn am1, aw1, aw2.
+# Rekordy DNS maszyn zakłada wcześniej playbooks/idm.yml.
+- name: Konfiguracja bazowa i dołączenie do IdM
+  hosts: ambari
+  become: true
+  roles:
+    - base
+    - role: freeipa.ansible_freeipa.ipaclient
+      state: present
+    - ambari_node

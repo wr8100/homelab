@@ -1,0 +1,46 @@
+# Klaster HDFS + YARN + ZooKeeper z blueprintu (zamiast kreatora w panelu).
+# Uruchamiany po ambari.yml, gdy agenci są zarejestrowani.
+- name: Klaster Hadoop z blueprintu
+  hosts: ambari_server
+  gather_facts: false
+  roles:
+    - ambari_cluster
+
+# Błąd paczek ODP 3.3.6.4-1: w hadoop/lib brakuje hadoop-shaded-avro, bez którego klient
+# nie zleci zadania MapReduce, a JobHistory nie odczyta jego historii. Ten sam plik jest
+# w hbase-connectors, które instaluje się jako zależność hadoop-yarn.
+- name: Uzupełnienie bibliotek Hadoopa
+  hosts: ambari
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Dowiązanie hadoop-shaded-avro
+      ansible.builtin.file:
+        src: ../../hbase-connectors/lib/hadoop-shaded-avro_1_11-1.4.0.jar
+        dest: /usr/odp/{{ odp_version }}/hadoop/lib/hadoop-shaded-avro_1_11-1.4.0.jar
+        state: link
+      register: ambari_avro_link
+
+    - name: Restart JobHistory (wczytuje biblioteki przy starcie)
+      ansible.builtin.uri:
+        url: "http://{{ ambari_server_host }}:8080/api/v1/clusters/{{ ambari_cluster_name }}/requests"
+        method: POST
+        user: admin
+        password: "{{ ambari_admin_password }}"
+        force_basic_auth: true
+        headers:
+          X-Requested-By: ansible
+        body_format: json
+        body:
+          RequestInfo:
+            command: RESTART
+            context: Restart JobHistory po dodaniu biblioteki
+          Requests/resource_filters:
+            - service_name: MAPREDUCE2
+              component_name: HISTORYSERVER
+              hosts: "{{ ambari_server_host }}"
+        status_code: 202
+      become: false
+      when:
+        - inventory_hostname == ambari_server_host
+        - ambari_avro_link is changed

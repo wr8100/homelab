@@ -15,6 +15,10 @@ variable "vms" {
 
     autostart = optional(bool, false)
 
+    # Miejsce zwolnione w VM wraca na dysk laptopa (fstrim)
+
+    discard = optional(bool, false)
+
   }))
 
 }

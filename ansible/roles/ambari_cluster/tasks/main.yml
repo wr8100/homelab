@@ -1,0 +1,113 @@
+---
+- name: Wspólne parametry API Ambari
+  ansible.builtin.set_fact:
+    ambari_api: "http://{{ ambari_server_host }}:8080/api/v1"
+
+# Ambari odsyła JSON jako text/plain, więc moduł uri nie wypełnia pola json: stąd from_json.
+
+# Każdy węzeł pobiera ok. 2,2 GB paczek i rozpakowuje 2,5 GB. Pełny dysk laptopa
+# wstrzymałby wszystkie maszyny, dlatego sprawdzamy go przed instalacją.
+- name: Wolne miejsce na dysku laptopa
+  ansible.builtin.command: df --output=avail -B1G /var/lib/libvirt/images
+  delegate_to: localhost
+  become: false
+  register: ambari_host_disk
+  changed_when: false
+
+- name: Co najmniej {{ ambari_min_free_gb }} GB wolnego
+  ansible.builtin.assert:
+    that: ambari_host_disk.stdout_lines[-1] | int >= ambari_min_free_gb
+    fail_msg: "Na laptopie jest {{ ambari_host_disk.stdout_lines[-1] | trim }} GB wolnego, potrzeba {{ ambari_min_free_gb }} GB"
+    quiet: true
+
+- name: Operacje na API
+  module_defaults:
+    ansible.builtin.uri:
+      user: admin
+      password: "{{ ambari_admin_password }}"
+      force_basic_auth: true
+      return_content: true
+      headers:
+        X-Requested-By: ansible
+  block:
+    - name: Wszyscy agenci zarejestrowani
+      ansible.builtin.uri:
+        url: "{{ ambari_api }}/hosts"
+      register: ambari_hosts
+      until: >-
+        ambari_hosts.status == 200 and
+        groups['ambari'] | difference((ambari_hosts.content | from_json)['items'] | map(attribute='Hosts.host_name') | list) | length == 0
+      retries: 30
+      delay: 10
+
+    - name: Istniejące klastry
+      ansible.builtin.uri:
+        url: "{{ ambari_api }}/clusters"
+      register: ambari_clusters
+
+    - name: Istniejące blueprinty
+      ansible.builtin.uri:
+        url: "{{ ambari_api }}/blueprints"
+      register: ambari_blueprints
+
+    - name: Budowa klastra
+      when: ambari_cluster_name not in (ambari_clusters.content | from_json)['items'] | map(attribute='Clusters.cluster_name') | list
+      block:
+        - name: Zarejestrowane wersje stosu
+          ansible.builtin.uri:
+            url: "{{ ambari_api }}/stacks/ODP/versions/{{ odp_stack_version }}/repository_versions?fields=RepositoryVersions/repository_version"
+          register: ambari_repo_versions
+
+        - name: Rejestracja wersji ODP z pliku VDF
+          ansible.builtin.uri:
+            url: "{{ ambari_api }}/version_definitions"
+            method: POST
+            body:
+              VersionDefinition:
+                version_url: "{{ odp_vdf_url }}"
+            body_format: json
+            status_code: 201
+          when: odp_version not in (ambari_repo_versions.content | from_json)['items'] | map(attribute='RepositoryVersions.repository_version') | list
+
+        - name: Usunięcie poprzedniej wersji blueprintu (nie można go nadpisać)
+          ansible.builtin.uri:
+            url: "{{ ambari_api }}/blueprints/lab-hadoop"
+            method: DELETE
+          when: "'lab-hadoop' in (ambari_blueprints.content | from_json)['items'] | map(attribute='Blueprints.blueprint_name') | list"
+
+        - name: Rejestracja blueprintu
+          ansible.builtin.uri:
+            url: "{{ ambari_api }}/blueprints/lab-hadoop"
+            method: POST
+            body: "{{ lookup('ansible.builtin.template', 'blueprint.json.j2') }}"
+            body_format: json
+            status_code: 201
+
+        - name: Utworzenie klastra
+          ansible.builtin.uri:
+            url: "{{ ambari_api }}/clusters/{{ ambari_cluster_name }}"
+            method: POST
+            body: "{{ lookup('ansible.builtin.template', 'cluster.json.j2') }}"
+            body_format: json
+            status_code: 202
+
+    - name: Instalacja i start usług (postęp też w panelu Ambari)
+      ansible.builtin.uri:
+        url: "{{ ambari_api }}/clusters/{{ ambari_cluster_name }}/requests/1?fields=Requests/request_status,Requests/progress_percent"
+      register: ambari_request
+      until: (ambari_request.content | from_json).Requests.request_status | default('') in ['COMPLETED', 'FAILED', 'ABORTED', 'TIMEDOUT']
+      retries: 180
+      delay: 20
+
+    - name: Zwolnione miejsce wraca na dysk laptopa
+      ansible.builtin.command: fstrim -a
+      become: true
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['ambari'] }}"
+      changed_when: false
+
+    - name: Wynik budowy klastra
+      ansible.builtin.assert:
+        that: (ambari_request.content | from_json).Requests.request_status == 'COMPLETED'
+        fail_msg: "Budowa klastra: {{ (ambari_request.content | from_json).Requests.request_status }}. Szczegóły: http://{{ ambari_server_host }}:8080, ikona operacji w tle"
+        success_msg: "Klaster {{ ambari_cluster_name }} działa: http://{{ ambari_server_host }}:8080"

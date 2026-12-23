@@ -1,0 +1,80 @@
+{
+  "operation_type": "ADD_SERVICE",
+  "config_recommendation_strategy": "ALWAYS_APPLY_DONT_OVERRIDE_CUSTOM_VALUES",
+  "provision_action": "INSTALL_AND_START",
+  "validation": "STRICT",
+  "stack_name": "ODP",
+  "stack_version": "{{ odp_stack_version }}",
+  "services": [ { "name": "AMBARI_INFRA_SOLR" }, { "name": "RANGER" } ],
+  "components": [
+    { "name": "INFRA_SOLR", "hosts": [ { "fqdn": "{{ ranger_solr_host }}" } ] },
+    { "name": "INFRA_SOLR_CLIENT", "hosts": [ { "fqdn": "{{ ranger_solr_host }}" }, { "fqdn": "{{ ranger_host }}" } ] },
+    { "name": "RANGER_ADMIN", "hosts": [ { "fqdn": "{{ ranger_host }}" } ] },
+    { "name": "RANGER_USERSYNC", "hosts": [ { "fqdn": "{{ ranger_host }}" } ] }
+  ],
+  "security": { "type": "KERBEROS" },
+  "credentials": [
+    { "alias": "kdc.admin.credential", "principal": "admin@{{ lab_realm }}", "key": "{{ ipaadmin_password }}", "type": "TEMPORARY" }
+  ],
+  "configurations": [
+    { "infra-solr-env": { "properties": {
+        "infra_solr_minmem": "512",
+        "infra_solr_maxmem": "512"
+    } } },
+    { "ranger-env": { "properties": {
+        "admin_password": "{{ ranger_admin_password }}",
+        "ranger_admin_password": "{{ ranger_admin_password }}",
+        "rangerusersync_user_password": "{{ ranger_admin_password }}",
+        "rangertagsync_user_password": "{{ ranger_admin_password }}",
+        "keyadmin_user_password": "{{ ranger_admin_password }}",
+        "create_db_dbuser": "false",
+        "is_solrCloud_enabled": "true"
+    } } },
+    { "admin-properties": { "properties": {
+        "DB_FLAVOR": "POSTGRES",
+        "db_host": "localhost:5432",
+        "db_name": "ranger",
+        "db_user": "rangeradmin",
+        "db_password": "{{ ranger_db_password }}",
+        "db_root_user": "postgres",
+        "db_root_password": "{{ ranger_db_password }}",
+        "policymgr_external_url": "http://{{ ranger_host }}:6080"
+    } } },
+    { "ranger-admin-site": { "properties": {
+        "ranger.jpa.jdbc.driver": "org.postgresql.Driver",
+        "ranger.jpa.jdbc.url": "jdbc:postgresql://localhost:5432/ranger",
+        "ranger.authentication.method": "LDAP",
+        "ranger.ldap.url": "{{ ranger_ldap_url }}",
+        "ranger.ldap.base.dn": "{{ ranger_ldap_users }}",
+        "ranger.ldap.bind.dn": "{{ ranger_ldap_bind_dn }}",
+        "ranger.ldap.bind.password": "{{ ranger_ldap_password }}",
+        "ranger.ldap.user.dnpattern": "{{ ranger_ldap_auth_props['ranger.ldap.user.dnpattern'] }}",
+        "ranger.ldap.user.searchfilter": "{{ ranger_ldap_auth_props['ranger.ldap.user.searchfilter'] }}",
+        "ranger.ldap.group.searchbase": "{{ ranger_ldap_groups }}",
+        "ranger.ldap.group.searchfilter": "{{ ranger_ldap_auth_props['ranger.ldap.group.searchfilter'] }}",
+        "ranger.truststore.file": "/etc/pki/java/cacerts",
+        "ranger.truststore.password": "changeit"
+    } } },
+    { "ranger-ugsync-site": { "properties": {
+        "ranger.usersync.source.impl.class": "org.apache.ranger.ldapusersync.process.LdapUserGroupBuilder",
+        "ranger.usersync.ldap.url": "{{ ranger_ldap_url }}",
+        "ranger.usersync.ldap.binddn": "{{ ranger_ldap_bind_dn }}",
+        "ranger.usersync.ldap.ldapbindpassword": "{{ ranger_ldap_password }}",
+        "ranger.usersync.ldap.searchBase": "{{ ranger_ldap_base }}",
+        "ranger.usersync.ldap.user.searchbase": "{{ ranger_ldap_users }}",
+        "ranger.usersync.ldap.user.searchfilter": "(!(uid=admin))",
+        "ranger.usersync.ldap.user.objectclass": "posixaccount",
+        "ranger.usersync.ldap.user.nameattribute": "uid",
+        "ranger.usersync.ldap.user.groupnameattribute": "memberof",
+        "ranger.usersync.user.searchenabled": "true",
+        "ranger.usersync.group.searchenabled": "true",
+        "ranger.usersync.group.searchbase": "{{ ranger_ldap_groups }}",
+        "ranger.usersync.group.searchscope": "sub",
+        "ranger.usersync.group.objectclass": "posixgroup",
+        "ranger.usersync.group.nameattribute": "cn",
+        "ranger.usersync.group.memberattributename": "member",
+        "ranger.usersync.truststore.file": "/etc/pki/java/cacerts",
+        "ranger.usersync.truststore.password": "changeit"
+    } } }
+  ]
+}

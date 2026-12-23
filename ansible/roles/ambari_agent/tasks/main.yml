@@ -1,0 +1,21 @@
+---
+- name: Pakiet ambari-agent
+  ansible.builtin.dnf:
+    name: ambari-agent
+    state: present
+
+- name: Adres serwera Ambari
+  community.general.ini_file:
+    path: /etc/ambari-agent/conf/ambari-agent.ini
+    section: server
+    option: hostname
+    value: "{{ ambari_server_host }}"
+    no_extra_spaces: true
+    mode: "0644"
+  notify: Restart ambari-agent
+
+- name: Usługa ambari-agent
+  ansible.builtin.service:
+    name: ambari-agent
+    state: started
+    enabled: true

@@ -1,0 +1,49 @@
+# Kerberos w klastrze Hadoop z istniejącym serwerem IdM (po ambari-cluster.yml).
+# Usługi zatrzymują się i startują ponownie, trwa to kilkanaście minut.
+- name: Klienci Kerberosa na węzłach
+  hosts: ambari
+  become: true
+  tasks:
+    - name: Panele WWW dostępne z sieci labu
+      ansible.posix.firewalld:
+        port: "{{ item }}"
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ ambari_ui_ports }}"
+
+    # Java nie czyta biletów z KCM ani KEYRING. Plik 00- wygrywa, bo liczy się pierwsza wartość.
+    - name: Bilety Kerberosa w plikach, żeby widział je Hadoop
+      ansible.builtin.copy:
+        dest: /etc/krb5.conf.d/00-hadoop-ccache
+        content: |
+          [libdefaults]
+            default_ccache_name = FILE:/tmp/krb5cc_%{uid}
+        mode: "0644"
+
+- name: Grupa kont Ambari w IdM
+  hosts: ambari_server
+  become: true
+  tasks:
+    - name: Grupa
+      freeipa.ansible_freeipa.ipagroup:
+        ipaadmin_password: "{{ ipaadmin_password }}"
+        ipaapi_context: client
+        name: "{{ ambari_ipa_group }}"
+        description: Konta usług Hadoop zarządzane przez Ambari
+
+    # Bez tego klucze w keytabach kont wygasłyby jak zwykłe hasła
+    - name: Hasła kont usług nie wygasają w praktyce
+      freeipa.ansible_freeipa.ipapwpolicy:
+        ipaadmin_password: "{{ ipaadmin_password }}"
+        ipaapi_context: client
+        name: "{{ ambari_ipa_group }}"
+        maxlife: 20000
+        minlife: 0
+        priority: 10
+
+- name: Włączenie Kerberosa w Ambari
+  hosts: ambari_server
+  gather_facts: false
+  roles:
+    - ambari_kerberos

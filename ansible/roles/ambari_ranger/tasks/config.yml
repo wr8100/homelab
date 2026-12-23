@@ -1,0 +1,31 @@
+---
+# Zmienia wybrane właściwości jednego pliku konfiguracji w Ambari, resztę zostawia.
+# Wejście: ambari_cfg_type, ambari_cfg_props
+- name: "Bieżąca wersja {{ ambari_cfg_type }}"
+  ansible.builtin.uri:
+    url: "{{ ambari_cluster_api }}?fields=Clusters/desired_configs/{{ ambari_cfg_type }}"
+  register: ambari_cfg_tag
+
+- name: "Bieżące wartości {{ ambari_cfg_type }}"
+  ansible.builtin.uri:
+    url: "{{ ambari_cluster_api }}/configurations?type={{ ambari_cfg_type }}&tag={{ (ambari_cfg_tag.content | from_json).Clusters.desired_configs[ambari_cfg_type].tag }}"
+  register: ambari_cfg_now
+  no_log: true
+
+- name: "Zmiana {{ ambari_cfg_type }}"
+  ansible.builtin.uri:
+    url: "{{ ambari_cluster_api }}"
+    method: PUT
+    body:
+      Clusters:
+        desired_config:
+          type: "{{ ambari_cfg_type }}"
+          tag: "ansible-{{ now(utc=true).strftime('%s') }}"
+          properties: "{{ ambari_cfg_old.properties | combine(ambari_cfg_props) }}"
+          properties_attributes: "{{ ambari_cfg_old.properties_attributes | default({}) }}"
+  vars:
+    ambari_cfg_old: "{{ (ambari_cfg_now.content | from_json)['items'][0] }}"
+  when: ambari_cfg_old.properties | combine(ambari_cfg_props) != ambari_cfg_old.properties
+  changed_when: true
+  no_log: true
+  register: ambari_cfg_put
