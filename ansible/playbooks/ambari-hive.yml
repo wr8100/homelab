@@ -1,0 +1,68 @@
+# Hive na Tezie z Kerberosem i Rangerem (po ambari-spark-kafka.yml).
+- name: Panel HiveServer2 dostępny z sieci labu
+  hosts: ambari
+  become: true
+  tasks:
+    - name: Porty paneli
+      ansible.posix.firewalld:
+        port: "{{ item }}"
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ ambari_ui_ports }}"
+
+- name: Baza metastore
+  hosts: ambari_server
+  become: true
+  tasks:
+    # HiveServer2 na innym węźle sprawdza bazę przy starcie, więc PostgreSQL słucha też na
+    # adresie w sieci labu. Firewall przepuszcza tylko węzły klastra (strefa trusted).
+    - name: PostgreSQL dostępny z węzłów klastra
+      ansible.builtin.lineinfile:
+        path: /var/lib/pgsql/data/postgresql.conf
+        regexp: '^#?listen_addresses\s*='
+        line: "listen_addresses = 'localhost,{{ ansible_host }}'"
+      register: hive_pg_listen
+
+    - name: Dostęp do bazy Hive tylko dla metastore i HiveServer2
+      ansible.builtin.blockinfile:
+        path: /var/lib/pgsql/data/pg_hba.conf
+        insertbefore: BOF
+        marker: "# {mark} ANSIBLE MANAGED BLOCK HIVE"
+        block: |
+          {% for h in [hive_metastore_host, hive_server_host] | unique %}
+          host hive hive {{ hostvars[h].ansible_host }}/32 scram-sha-256
+          {% endfor %}
+      register: hive_hba
+
+    - name: Zastosowanie ustawień bazy
+      ansible.builtin.systemd_service:
+        name: postgresql
+        state: "{{ 'restarted' if hive_pg_listen is changed else 'reloaded' }}"
+      when: hive_pg_listen is changed or hive_hba is changed
+
+    - name: Czy baza Hive istnieje
+      ansible.builtin.command:
+        cmd: psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'hive'"
+        chdir: /
+      become_user: postgres
+      register: hive_db_exists
+      changed_when: false
+
+    - name: Użytkownik i baza Hive
+      ansible.builtin.command:
+        cmd: psql -v ON_ERROR_STOP=1
+        chdir: /
+        stdin: |
+          CREATE ROLE hive LOGIN PASSWORD '{{ hive_db_password }}';
+          CREATE DATABASE hive OWNER hive;
+      become_user: postgres
+      no_log: true
+      changed_when: true
+      when: hive_db_exists.stdout | trim != '1'
+
+- name: Hive w Ambari
+  hosts: ambari_server
+  gather_facts: false
+  roles:
+    - ambari_hive

@@ -92,6 +92,8 @@ Spark runs on YARN next to a single Kafka broker. `playbooks/ambari-demo.yml`
 shows the whole path as an ordinary IdM user: messages to Kafka, a Structured
 Streaming job on YARN, Parquet files in HDFS, with every permission granted by
 a Ranger policy.
+`playbooks/ambari-hive-demo.yml` puts a Hive table on those files: one user sees
+the data with a masked column, another is refused.
 
 ### Networks
 

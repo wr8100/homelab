@@ -1,0 +1,67 @@
+{#- NEVER_APPLY: doradca konfiguracji dla Hive w Ambari 3.0.0.1 zwraca tablicę zamiast tekstu
+    i serwer odrzuca całe wywołanie (HTTP 400). Dlatego adresy hostów są tu podane jawnie. -#}
+{%- macro hosts(names) -%}
+[{% for h in names %}{ "fqdn": "{{ h }}" }{{ "" if loop.last else ", " }}{% endfor %}]
+{%- endmacro -%}
+{
+  "operation_type": "ADD_SERVICE",
+  "config_recommendation_strategy": "NEVER_APPLY",
+  "provision_action": "INSTALL_ONLY",
+  "validation": "STRICT",
+  "stack_name": "ODP",
+  "stack_version": "{{ odp_stack_version }}",
+  "services": [ { "name": "TEZ" }, { "name": "HIVE" } ],
+  "components": [
+    { "name": "TEZ_CLIENT", "hosts": {{ hosts(groups['ambari']) }} },
+    { "name": "HIVE_CLIENT", "hosts": {{ hosts(groups['ambari']) }} },
+    { "name": "HIVE_METASTORE", "hosts": {{ hosts([hive_metastore_host]) }} },
+    { "name": "HIVE_SERVER", "hosts": {{ hosts([hive_server_host]) }} }
+  ],
+  "security": { "type": "KERBEROS" },
+  "credentials": [
+    { "alias": "kdc.admin.credential", "principal": "admin@{{ lab_realm }}", "key": "{{ ipaadmin_password }}", "type": "TEMPORARY" }
+  ],
+  "configurations": [
+    { "hive-env": { "properties": {
+        "hive_database": "Existing PostgreSQL Database",
+        "hive_database_type": "postgres",
+        "hive_ambari_database": "PostgreSQL",
+        "hive_database_name": "hive",
+        "hive_security_authorization": "Ranger",
+        "hive.metastore.heapsize": "512",
+        "hive.heapsize": "768"
+    } } },
+    { "hive-site": { "properties": {
+        "javax.jdo.option.ConnectionURL": "{{ hive_db_url }}",
+        "javax.jdo.option.ConnectionDriverName": "org.postgresql.Driver",
+        "javax.jdo.option.ConnectionUserName": "hive",
+        "javax.jdo.option.ConnectionPassword": "{{ hive_db_password }}",
+        "hive.metastore.uris": "thrift://{{ hive_metastore_host }}:9083",
+        "hive.zookeeper.quorum": "{{ groups['ambari'] | map('regex_replace', '$', ':2181') | join(',') }}",
+        "hive.cluster.delegation.token.store.zookeeper.connectString": "{{ groups['ambari'] | map('regex_replace', '$', ':2181') | join(',') }}",
+        "hive.server2.enable.doAs": "false",
+        "hive.tez.container.size": "512",
+        "hive.compactor.worker.threads": "1"
+    } } },
+    { "hiveserver2-site": { "properties": {
+        "hive.security.authorization.enabled": "true",
+        "hive.security.authorization.manager": "org.apache.ranger.authorization.hive.authorizer.RangerHiveAuthorizerFactory",
+        "hive.security.authenticator.manager": "org.apache.hadoop.hive.ql.security.SessionStateUserAuthenticator"
+    } } },
+    { "tez-site": { "properties": {
+        "tez.am.resource.memory.mb": "512",
+        "tez.task.resource.memory.mb": "512"
+    } } },
+    { "ranger-hive-plugin-properties": { "properties": {
+        "ranger-hive-plugin-enabled": "Yes"
+    } } },
+    { "ranger-hive-security": { "properties": {
+        "ranger.plugin.hive.policy.rest.url": "http://{{ ranger_host }}:6080"
+    } } },
+    { "ranger-hive-audit": { "properties": {
+        "xasecure.audit.destination.solr": "true",
+        "xasecure.audit.destination.solr.zookeepers": "{{ groups['ambari'] | map('regex_replace', '$', ':2181') | join(',') }}/infra-solr",
+        "xasecure.audit.destination.hdfs": "false"
+    } } }
+  ]
+}

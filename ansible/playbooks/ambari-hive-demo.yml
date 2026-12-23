@@ -1,0 +1,106 @@
+# Pokaz Hive: tabela na danych zapisanych przez Sparka (ambari-demo.yml), prawa z Rangera.
+# anna widzi dane z zamaskowaną kolumną klient, jan dostaje odmowę.
+- name: Polityki Rangera
+  hosts: ambari_server
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.uri:
+      user: admin
+      password: "{{ ranger_admin_password }}"
+      force_basic_auth: true
+      return_content: true
+      body_format: json
+      headers:
+        Accept: application/json
+        X-XSRF-HEADER: ansible
+  tasks:
+    - name: Istniejące polityki
+      ansible.builtin.uri:
+        url: "http://{{ ranger_host }}:6080/service/public/v2/api/policy?policyNamePartial=demo-"
+      register: demo_policies
+
+    - name: Polityki demo
+      ansible.builtin.uri:
+        url: "http://{{ ranger_host }}:6080/service/public/v2/api/policy"
+        method: POST
+        body: "{{ {'isEnabled': true, 'isAuditEnabled': true} | combine(item) }}"
+      loop:
+        - name: demo-hive-strumien
+          service: "{{ ambari_cluster_name }}_hadoop"
+          resources: { path: { values: [/data/strumien/dane], isRecursive: true } }
+          policyItems:
+            - users: [hive]
+              accesses: [{ type: read, isAllowed: true }, { type: write, isAllowed: true }, { type: execute, isAllowed: true }]
+        - name: demo-sprzedaz
+          service: "{{ ambari_cluster_name }}_hive"
+          resources:
+            database: { values: [sprzedaz] }
+            table: { values: ["*"] }
+            column: { values: ["*"] }
+          policyItems:
+            - groups: [analitycy]
+              accesses: [{ type: select, isAllowed: true }]
+        - name: demo-maska-klient
+          service: "{{ ambari_cluster_name }}_hive"
+          policyType: 1
+          resources:
+            database: { values: [sprzedaz] }
+            table: { values: [zamowienia] }
+            column: { values: [klient] }
+          dataMaskPolicyItems:
+            - groups: [analitycy]
+              accesses: [{ type: select, isAllowed: true }]
+              dataMaskInfo: { dataMaskType: MASK_SHOW_LAST_4 }
+      loop_control:
+        label: "{{ item.name }}"
+      changed_when: true
+      when: item.name not in (demo_policies.content | from_json) | map(attribute='name') | list
+
+    - name: Wtyczki pobierają polityki co 30 s
+      ansible.builtin.pause:
+        seconds: 35
+
+- name: Tabela i zapytania
+  hosts: ambari_workers[1]   # węzeł HiveServer2 (hive_server_host)
+  gather_facts: false
+  become: true
+  vars:
+    hive_url: "jdbc:hive2://{{ hive_server_host }}:10000/;principal=hive/_HOST@{{ lab_realm }}"
+    beeline: "beeline --silent=true --showHeader=true -u '{{ hive_url }}'"
+  tasks:
+    - name: Tabela zewnętrzna na plikach Sparka
+      ansible.builtin.shell: |
+        export KRB5CCNAME=FILE:/tmp/krb5cc_hive_demo
+        kinit -kt /etc/security/keytabs/hive.service.keytab hive/{{ hive_server_host }}
+        {{ beeline }} -e "
+          CREATE DATABASE IF NOT EXISTS sprzedaz;
+          CREATE EXTERNAL TABLE IF NOT EXISTS sprzedaz.zamowienia
+            (id BIGINT, klient STRING, kwota INT, czas TIMESTAMP)
+            PARTITIONED BY (region STRING) STORED AS PARQUET
+            LOCATION '/data/strumien/dane';
+          MSCK REPAIR TABLE sprzedaz.zamowienia;" 2>&1
+        rc=$?; kdestroy; exit $rc
+      become_user: hive
+      register: hive_ddl
+      changed_when: true
+
+    - name: Zapytania anny i jana
+      ansible.builtin.shell: |
+        export KRB5CCNAME=FILE:/tmp/krb5cc_hive_{{ item }}
+        printf '%s\n' "$PW" | kinit {{ item }} >/dev/null
+        {{ beeline }} -e "
+          SELECT id, klient, kwota FROM sprzedaz.zamowienia ORDER BY id LIMIT 3;
+          SELECT region, count(*) AS sztuk, sum(kwota) AS suma FROM sprzedaz.zamowienia GROUP BY region ORDER BY region;" 2>&1
+        kdestroy
+      environment:
+        PW: "{{ vault_ambari_demo_password }}"
+      loop: [anna, jan]
+      register: hive_queries
+      changed_when: false
+
+    - name: Wynik
+      ansible.builtin.debug:
+        msg: "{{ [item.item] + (item.stdout_lines | reject('search', 'log4j|packages') | list) }}"
+      loop: "{{ hive_queries.results }}"
+      loop_control:
+        label: "{{ item.item }}"

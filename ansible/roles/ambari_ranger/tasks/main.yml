@@ -131,30 +131,8 @@
         loop_var: ranger_cfg
         label: "{{ ranger_cfg.type }}"
 
-    - name: Składniki z nieaktualną konfiguracją
-      ansible.builtin.uri:
-        url: "{{ ambari_cluster_api }}/host_components?HostRoles/stale_configs=true&fields=HostRoles/component_name"
-      register: ranger_stale
-
     - name: Restart składników ze zmienioną konfiguracją
-      ansible.builtin.uri:
-        url: "{{ ambari_cluster_api }}/requests"
-        method: POST
-        body:
-          RequestInfo:
-            command: RESTART
-            context: Restart po zmianie konfiguracji Rangera
-            operation_level: host_component
-          Requests/resource_filters:
-            - hosts_predicate: "HostRoles/stale_configs=true&HostRoles/cluster_name={{ ambari_cluster_name }}"
-      register: ambari_op
-      when: (ranger_stale.content | from_json)['items'] | length > 0
-
-    - name: Czekanie na restart
-      ansible.builtin.include_tasks: wait.yml
-      vars:
-        ambari_op_name: restart po włączeniu wtyczek
-      when: ambari_op is not skipped
+      ansible.builtin.include_tasks: restart-stale.yml
 
     # Ambari rejestruje usługę w Rangerze przy starcie NameNode i ResourceManagera
     - name: Usługi zarejestrowane w Rangerze

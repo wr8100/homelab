@@ -1,0 +1,26 @@
+---
+# Restartuje w Ambari wszystko, co działa ze starą konfiguracją
+- name: Składniki z nieaktualną konfiguracją
+  ansible.builtin.uri:
+    url: "{{ ambari_cluster_api }}/host_components?HostRoles/stale_configs=true&fields=HostRoles/component_name"
+  register: ranger_stale
+
+- name: Restart składników ze zmienioną konfiguracją
+  ansible.builtin.uri:
+    url: "{{ ambari_cluster_api }}/requests"
+    method: POST
+    body:
+      RequestInfo:
+        command: RESTART
+        context: Restart po zmianie konfiguracji
+        operation_level: host_component
+      Requests/resource_filters:
+        - hosts_predicate: "HostRoles/stale_configs=true&HostRoles/cluster_name={{ ambari_cluster_name }}&HostRoles/maintenance_state=OFF"
+  register: ambari_op
+  when: (ranger_stale.content | from_json)['items'] | length > 0
+
+- name: Czekanie na restart
+  ansible.builtin.include_tasks: wait.yml
+  vars:
+    ambari_op_name: restart po zmianie konfiguracji
+  when: ambari_op is not skipped

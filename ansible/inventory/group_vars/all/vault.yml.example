@@ -12,3 +12,5 @@ vault_ranger_db_password: "<haslo-bazy-Rangera>"
 vault_ranger_admin_password: "<haslo-admina-Rangera-litery-i-cyfry>"
 vault_ranger_ldap_password: "<haslo-konta-LDAP-Rangera>"
 vault_ambari_demo_password: "<haslo-kont-demo>"
+# Baza metastore Hive (PostgreSQL na am1)
+vault_hive_db_password: "<haslo-bazy-Hive>"

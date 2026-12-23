@@ -1,0 +1,213 @@
+---
+- name: Wspólne parametry API Ambari
+  ansible.builtin.set_fact:
+    ambari_cluster_api: "http://{{ ambari_server_host }}:8080/api/v1/clusters/{{ ambari_cluster_name }}"
+
+# HiveServer2 uruchamia zapytania na YARN jako użytkownik hive (doAs wyłączone, uprawnienia
+# do tabel sprawdza Ranger), więc hive potrzebuje prawa do kolejki.
+- name: Polityki kolejki YARN
+  ansible.builtin.uri:
+    url: "http://{{ ranger_host }}:6080/service/public/v2/api/service/{{ ambari_cluster_name }}_yarn/policy"
+    user: admin
+    password: "{{ ranger_admin_password }}"
+    force_basic_auth: true
+    return_content: true
+    headers:
+      Accept: application/json
+  register: hive_yarn_policies
+
+- name: Hive może zlecać zadania w kolejce default
+  ansible.builtin.uri:
+    url: "http://{{ ranger_host }}:6080/service/public/v2/api/policy"
+    method: POST
+    user: admin
+    password: "{{ ranger_admin_password }}"
+    force_basic_auth: true
+    headers:
+      Accept: application/json
+      X-XSRF-HEADER: ansible
+    body_format: json
+    body:
+      service: "{{ ambari_cluster_name }}_yarn"
+      name: hive-kolejka-default
+      isEnabled: true
+      isAuditEnabled: true
+      resources:
+        queue: { values: [root.default, default], isRecursive: true }
+      policyItems:
+        - users: [hive]
+          accesses:
+            - { type: submit-app, isAllowed: true }
+            - { type: admin-queue, isAllowed: true }
+  changed_when: true
+  when: "'hive-kolejka-default' not in (hive_yarn_policies.content | from_json) | map(attribute='name') | list"
+
+- name: Operacje na API
+  module_defaults:
+    ansible.builtin.uri:
+      user: admin
+      password: "{{ ambari_admin_password }}"
+      force_basic_auth: true
+      return_content: true
+      body_format: json
+      headers:
+        X-Requested-By: ansible
+      status_code: [200, 201, 202]
+  block:
+    - name: Wtyczka Hive włączona w Rangerze
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: config.yml
+      vars:
+        ambari_cfg_type: ranger-env
+        ambari_cfg_props: { ranger-hive-plugin-enabled: "Yes" }
+
+    - name: Usługi w klastrze
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/services"
+      register: ambari_services
+
+    - name: Dodanie Tez i Hive
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/services"
+        method: POST
+        timeout: 300
+        body: "{{ lookup('ansible.builtin.template', 'add-hive.json.j2') }}"
+      register: ambari_op
+      no_log: true
+      when: "'HIVE' not in (ambari_services.content | from_json)['items'] | map(attribute='ServiceInfo.service_name') | list"
+
+    # Ambari dokłada tu MySQL, którego instalacja się nie udaje i przerywa resztę operacji.
+    # Usuwamy go niżej, a instalację i keytaby dokańczamy osobno.
+    - name: Czekanie na instalację
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: wait.yml
+      vars:
+        ambari_op_name: instalacja Tez i Hive
+        ambari_op_may_fail: true
+      when: ambari_op is not skipped
+
+    - name: Zbędne komponenty dobrane przez Ambari
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/host_components?HostRoles/component_name.in(HIVE_SERVER_INTERACTIVE,MYSQL_SERVER)&fields=HostRoles/state"
+      register: ambari_extras
+
+    - name: Usunięcie zbędnych komponentów
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/hosts/{{ item.HostRoles.host_name }}/host_components/{{ item.HostRoles.component_name }}"
+        method: DELETE
+      loop: "{{ (ambari_extras.content | from_json)['items'] }}"
+      loop_control:
+        label: "{{ item.HostRoles.component_name }}"
+      changed_when: true
+
+    # Agent bez końca wysyła raport o usuniętym MySQL, serwer go odrzuca i kolejka stoi
+    - name: Restart agenta po usunięciu komponentów
+      ansible.builtin.systemd_service:
+        name: ambari-agent
+        state: restarted
+      become: true
+      delegate_to: "{{ item }}"
+      loop: "{{ (ambari_extras.content | from_json)['items'] | map(attribute='HostRoles.host_name') | unique | list }}"
+
+    - name: Agenci połączeni z serwerem
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/hosts?Hosts/host_state=HEALTHY"
+      register: ambari_healthy
+      until: (ambari_healthy.content | from_json)['items'] | length == groups['ambari'] | length
+      retries: 30
+      delay: 10
+
+    - name: Dokończenie instalacji
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/host_components?HostRoles/service_name.in(TEZ,HIVE)&HostRoles/state.in(INIT,INSTALLING,INSTALL_FAILED)"
+        method: PUT
+        body:
+          RequestInfo:
+            context: Dokończenie instalacji Tez i Hive
+          Body:
+            HostRoles:
+              state: INSTALLED
+        status_code: [200, 201, 202, 404]
+      register: ambari_op
+
+    - name: Czekanie na dokończenie instalacji
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: wait.yml
+      vars:
+        ambari_op_name: dokończenie instalacji Tez i Hive
+
+    - name: Konto administratora IdM dla Ambari (tylko w pamięci)
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/credentials/kdc.admin.credential"
+        method: "{{ item }}"
+        body:
+          Credential:
+            principal: "admin@{{ lab_realm }}"
+            key: "{{ ipaadmin_password }}"
+            type: temporary
+        status_code: [200, 201, 404]
+      loop: [DELETE, POST]
+      no_log: true
+
+    - name: Brakujące konta i keytaby
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}?regenerate_keytabs=missing"
+        method: PUT
+        timeout: 300
+        body:
+          Clusters:
+            security_type: KERBEROS
+      register: ambari_op
+
+    - name: Czekanie na keytaby
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: wait.yml
+      vars:
+        ambari_op_name: brakujące konta i keytaby
+
+    - name: Hive może działać w imieniu użytkowników (core-site)
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: config.yml
+      vars:
+        ambari_cfg_type: core-site
+        ambari_cfg_props:
+          hadoop.proxyuser.hive.hosts: "{{ [hive_metastore_host, hive_server_host] | unique | join(',') }}"
+          hadoop.proxyuser.hive.groups: "*"
+
+    - name: Adres bazy metastore
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: config.yml
+      vars:
+        ambari_cfg_type: hive-site
+        ambari_cfg_props: { javax.jdo.option.ConnectionURL: "{{ hive_db_url }}" }
+
+    # HDFS i YARN muszą wczytać nowe core-site przed startem Hive
+    - name: Restart usług ze zmienioną konfiguracją
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: restart-stale.yml
+
+    - name: Start Hive
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/services?ServiceInfo/service_name.in(TEZ,HIVE)"
+        method: PUT
+        body:
+          RequestInfo:
+            context: Start Hive
+          Body:
+            ServiceInfo:
+              state: STARTED
+      register: ambari_op
+
+    - name: Czekanie na start
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: wait.yml
+      vars:
+        ambari_op_name: start Hive

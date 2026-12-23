@@ -38,6 +38,7 @@ ambari_ui_ports:
   - 6080/tcp    # Ranger Admin
   - 8886/tcp    # Solr (audyt Rangera)
   - 18082/tcp   # Spark History Server
+  - 10002/tcp   # HiveServer2
 
 # Minimum na dysku laptopa przed instalacją usług (ambari-cluster.yml)
 ambari_min_free_gb: 18
@@ -76,3 +77,9 @@ spark_mpack_url: "https://mirror.odp.acceldata.dev/v2/odp/python3/jdk17/{{ odp_v
 spark_mpack_sha256: 427aedaf44e22c5dfae56af23c69d1e62c1d27d8b7ce8e35e7cf4b6953bea8bb
 spark_history_host: am1.lab.internal
 kafka_host: aw2.lab.internal
+
+# Hive na Tezie: metastore obok bazy na am1, HiveServer2 na aw2
+hive_db_password: "{{ vault_hive_db_password }}"
+hive_metastore_host: am1.lab.internal
+hive_server_host: aw2.lab.internal
+hive_db_url: "jdbc:postgresql://{{ ambari_server_host }}:5432/hive"
