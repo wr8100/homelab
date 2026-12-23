@@ -1,0 +1,49 @@
+# Spark na YARN i jeden broker Kafki, oba z Kerberosem i Rangerem (po ambari-ranger.yml).
+- name: Panele WWW dostępne z sieci labu
+  hosts: ambari
+  become: true
+  tasks:
+    - name: Porty paneli
+      ansible.posix.firewalld:
+        port: "{{ item }}"
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ ambari_ui_ports }}"
+
+- name: Definicja usługi Spark w Ambari
+  hosts: ambari_server
+  become: true
+  tasks:
+    - name: Paczka zarządzania Spark 3
+      ansible.builtin.get_url:
+        url: "{{ spark_mpack_url }}"
+        dest: "/var/lib/ambari-server/{{ spark_mpack }}.tar.gz"
+        checksum: "sha256:{{ spark_mpack_sha256 }}"
+        mode: "0644"
+
+    - name: Instalacja paczki
+      ansible.builtin.command: ambari-server install-mpack --mpack=/var/lib/ambari-server/{{ spark_mpack }}.tar.gz
+      args:
+        creates: /var/lib/ambari-server/resources/common-services/SPARK3
+      register: spark_mpack_install
+
+    - name: Restart ambari-server (wczytuje definicje przy starcie)
+      ansible.builtin.systemd_service:
+        name: ambari-server
+        state: restarted
+      when: spark_mpack_install is changed
+
+    - name: API Ambari odpowiada
+      ansible.builtin.uri:
+        url: "http://{{ ambari_server_host }}:8080/"
+      register: ambari_web
+      until: ambari_web.status == 200
+      retries: 60
+      delay: 5
+
+- name: Spark i Kafka w Ambari
+  hosts: ambari_server
+  gather_facts: false
+  roles:
+    - ambari_streaming

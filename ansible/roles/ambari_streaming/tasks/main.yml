@@ -1,0 +1,129 @@
+---
+- name: Wspólne parametry API Ambari
+  ansible.builtin.set_fact:
+    ambari_cluster_api: "http://{{ ambari_server_host }}:8080/api/v1/clusters/{{ ambari_cluster_name }}"
+
+- name: Operacje na API
+  module_defaults:
+    ansible.builtin.uri:
+      user: admin
+      password: "{{ ambari_admin_password }}"
+      force_basic_auth: true
+      return_content: true
+      body_format: json
+      headers:
+        X-Requested-By: ansible
+      status_code: [200, 201, 202]
+  block:
+    - name: Agenci połączeni z serwerem
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/hosts?Hosts/host_state=HEALTHY"
+      register: ambari_healthy
+      until: (ambari_healthy.content | from_json)['items'] | length == groups['ambari'] | length
+      retries: 30
+      delay: 10
+
+    # Timeline v2 z wbudowanym HBase nie jest używany (YARN działa z wersją 1.5), a zajmuje 1,3 GB.
+    # Komponent i dane zostają. Tryb konserwacji sprawia, że Ambari sam go nie uruchamia.
+    - name: Timeline Reader w trybie konserwacji
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/hosts/{{ ambari_server_host }}/host_components/TIMELINE_READER"
+        method: PUT
+        body:
+          HostRoles:
+            maintenance_state: "ON"
+
+    - name: Zatrzymanie Timeline Readera
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/hosts/{{ ambari_server_host }}/host_components/TIMELINE_READER"
+        method: PUT
+        body:
+          RequestInfo:
+            context: Zatrzymanie Timeline Readera
+          Body:
+            HostRoles:
+              state: INSTALLED
+      register: ambari_op
+
+    - name: Czekanie na zatrzymanie
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: wait.yml
+      vars:
+        ambari_op_name: zatrzymanie Timeline Readera
+
+    - name: Wtyczka Kafki włączona w Rangerze
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: config.yml
+      vars:
+        ambari_cfg_type: ranger-env
+        ambari_cfg_props: { ranger-kafka-plugin-enabled: "Yes" }
+
+    - name: Usługi w klastrze
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/services"
+      register: ambari_services
+
+    - name: Dodanie Sparka i Kafki
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/services"
+        method: POST
+        timeout: 300
+        body: "{{ lookup('ansible.builtin.template', 'add-services.json.j2') }}"
+      register: ambari_op
+      no_log: true
+      when: "'KAFKA' not in (ambari_services.content | from_json)['items'] | map(attribute='ServiceInfo.service_name') | list"
+
+    - name: Czekanie na Sparka i Kafkę
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: wait.yml
+      vars:
+        ambari_op_name: instalacja Sparka i Kafki
+      when: ambari_op is not skipped
+
+    # Doradca Ambari dokłada opcjonalne komponenty na pierwszym wolnym węźle. Zajęłyby kilka GB
+    # pamięci, a Thrift Server i tak wymaga Hive. Usuwamy je przed pierwszym startem.
+    - name: Zbędne komponenty dobrane przez Ambari
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/host_components?HostRoles/component_name.in(CRUISE_CONTROL,KAFKA_CONNECT,KAFKA_MIRRORMAKER,LIVY3_SERVER,SPARK3_CONNECT_SERVER,SPARK3_THRIFTSERVER)&fields=HostRoles/state"
+      register: ambari_extras
+
+    - name: Usunięcie zbędnych komponentów
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/hosts/{{ item.HostRoles.host_name }}/host_components/{{ item.HostRoles.component_name }}"
+        method: DELETE
+      loop: "{{ (ambari_extras.content | from_json)['items'] }}"
+      loop_control:
+        label: "{{ item.HostRoles.component_name }}"
+      changed_when: true
+
+    # Domyślne localhost nie działa z Kerberosem: broker szukałby konta zookeeper/localhost
+    - name: Pełne nazwy ZooKeeperów w konfiguracji Kafki
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: config.yml
+      vars:
+        ambari_cfg_type: kafka-broker
+        ambari_cfg_props:
+          zookeeper.connect: "{{ groups['ambari'] | map('regex_replace', '$', ':2181') | join(',') }}"
+
+    - name: Start Kafki i Sparka
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/services?ServiceInfo/service_name.in(KAFKA,SPARK3)"
+        method: PUT
+        body:
+          RequestInfo:
+            context: Start Kafki i Sparka
+          Body:
+            ServiceInfo:
+              state: STARTED
+      register: ambari_op
+
+    - name: Czekanie na start
+      ansible.builtin.include_role:
+        name: ambari_ranger
+        tasks_from: wait.yml
+      vars:
+        ambari_op_name: start Kafki i Sparka

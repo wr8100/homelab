@@ -1,0 +1,142 @@
+# Pokaz całego przepływu jako użytkownik anna: Kafka -> Spark na YARN -> HDFS.
+# Uprawnienia do tematu i katalogu daje tylko Ranger (grupa analitycy z IdM).
+- name: Polityki Rangera
+  hosts: ambari_server
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.uri:
+      user: admin
+      password: "{{ ranger_admin_password }}"
+      force_basic_auth: true
+      return_content: true
+      body_format: json
+      headers:
+        Accept: application/json
+        X-XSRF-HEADER: ansible
+  tasks:
+    - name: Istniejące polityki
+      ansible.builtin.uri:
+        url: "http://{{ ranger_host }}:6080/service/public/v2/api/policy?policyNamePartial=demo-"
+      register: demo_policies
+
+    - name: Polityki demo
+      ansible.builtin.uri:
+        url: "http://{{ ranger_host }}:6080/service/public/v2/api/policy"
+        method: POST
+        body:
+          service: "{{ ambari_cluster_name }}_{{ item.service }}"
+          name: "{{ item.name }}"
+          isEnabled: true
+          isAuditEnabled: true
+          resources: "{{ item.resources }}"
+          policyItems:
+            - groups: [analitycy]
+              accesses: "{{ item.access | map('community.general.dict_kv', 'type') | map('combine', {'isAllowed': true}) | list }}"
+      loop:
+        - name: demo-temat-zamowienia
+          service: kafka
+          resources: { topic: { values: [zamowienia] } }
+          access: [publish, consume, describe, create, configure]
+        - name: demo-grupy-spark
+          service: kafka
+          resources: { consumergroup: { values: ["spark-kafka-*", "console-consumer-*"] } }
+          access: [consume, describe]
+        - name: demo-kolejka-default
+          service: yarn
+          resources: { queue: { values: [root.default], isRecursive: true } }
+          access: [submit-app]
+        - name: demo-strumien
+          service: hadoop
+          resources: { path: { values: [/data/strumien], isRecursive: true } }
+          access: [read, write, execute]
+      loop_control:
+        label: "{{ item.name }}"
+      changed_when: true
+      when: item.name not in (demo_policies.content | from_json) | map(attribute='name') | list
+
+    - name: Wtyczki pobierają polityki co 30 s
+      ansible.builtin.pause:
+        seconds: 35
+
+- name: Wsad do Kafki i zadanie Spark
+  hosts: ambari_workers[1]   # węzeł brokera (kafka_host)
+  gather_facts: false
+  become: true
+  vars:
+    demo_dir: /var/tmp/ambari-demo
+    demo_env: "export HOME={{ demo_dir }} KRB5CCNAME=FILE:{{ demo_dir }}/ccache; cd {{ demo_dir }}"
+  tasks:
+    - name: Katalogi w HDFS (dane tylko przez Rangera, prawa 700)
+      ansible.builtin.shell: |
+        export KRB5CCNAME=FILE:/tmp/krb5cc_demo_hdfs
+        kinit -kt /etc/security/keytabs/hdfs.headless.keytab hdfs-{{ ambari_cluster_name }}
+        hdfs dfs -mkdir -p /data/strumien /user/anna
+        hdfs dfs -chmod 700 /data/strumien
+        hdfs dfs -chown anna /user/anna
+        kdestroy
+      changed_when: false
+
+    - name: Katalog roboczy
+      ansible.builtin.file:
+        path: "{{ demo_dir }}"
+        state: directory
+        owner: anna
+        mode: "0700"
+
+    - name: Program Spark i ustawienia klienta Kafki
+      ansible.builtin.copy:
+        src: "{{ item.src | default(omit) }}"
+        content: "{{ item.content | default(omit) }}"
+        dest: "{{ demo_dir }}/{{ item.dest }}"
+        owner: anna
+        mode: "0600"
+      loop:
+        - { src: "{{ playbook_dir }}/../../hadoop/demo/kafka_to_hdfs.py", dest: kafka_to_hdfs.py }
+        - dest: client.properties
+          content: |
+            security.protocol=SASL_PLAINTEXT
+            sasl.kerberos.service.name=kafka
+            sasl.jaas.config=com.sun.security.auth.module.Krb5LoginModule required useTicketCache=true;
+      loop_control:
+        label: "{{ item.dest }}"
+
+    # Keytab z hasła: wykonawcy Sparka na innych węzłach nie widzą biletu anny
+    - name: Bilet i keytab anny
+      ansible.builtin.shell: |
+        {{ demo_env }}
+        rm -f anna.keytab
+        printf 'addent -password -p anna@{{ lab_realm }} -k 1 -f\n%s\nwkt anna.keytab\nquit\n' "$PW" | ktutil >/dev/null
+        kinit -kt anna.keytab anna@{{ lab_realm }}
+      environment:
+        PW: "{{ vault_ambari_demo_password }}"
+      become_user: anna
+      no_log: true
+      changed_when: false
+
+    - name: 1000 zamówień do tematu
+      ansible.builtin.shell: |
+        {{ demo_env }}
+        B={{ kafka_host }}:6667; K=/usr/odp/current/kafka-broker/bin
+        $K/kafka-topics.sh --bootstrap-server $B --command-config client.properties \
+          --create --if-not-exists --topic zamowienia --partitions 3 --replication-factor 1
+        for i in $(seq 1 1000); do echo "$i,klient$((i%50)),region$((i%5)),$((i*7%1000))"; done |
+          $K/kafka-console-producer.sh --bootstrap-server $B --producer.config client.properties --topic zamowienia
+      become_user: anna
+      changed_when: true
+
+    - name: Spark na YARN
+      ansible.builtin.shell: |
+        {{ demo_env }}
+        /usr/odp/current/spark3-client/bin/spark-submit --master yarn --deploy-mode client \
+          --driver-memory 512m --executor-memory 512m --num-executors 1 --executor-cores 1 \
+          --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5 \
+          --exclude-packages org.apache.hadoop:hadoop-client-api,org.apache.hadoop:hadoop-client-runtime \
+          --files anna.keytab \
+          kafka_to_hdfs.py {{ kafka_host }}:6667 zamowienia /data/strumien anna@{{ lab_realm }} anna.keytab
+      become_user: anna
+      register: demo_spark
+      changed_when: true
+
+    - name: Wynik
+      ansible.builtin.debug:
+        msg: "{{ demo_spark.stdout_lines }}"

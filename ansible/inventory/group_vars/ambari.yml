@@ -37,6 +37,7 @@ ambari_ui_ports:
   - 19888/tcp   # MapReduce JobHistory
   - 6080/tcp    # Ranger Admin
   - 8886/tcp    # Solr (audyt Rangera)
+  - 18082/tcp   # Spark History Server
 
 # Minimum na dysku laptopa przed instalacją usług (ambari-cluster.yml)
 ambari_min_free_gb: 18
@@ -68,3 +69,10 @@ ranger_ldap_auth_props:
 
 # Konta usług, które wskazują domyślne polityki Rangera (także usług, których tu jeszcze nie ma)
 ranger_service_users: [hdfs, yarn, yarn-ats, mapred, ambari-qa, hadoop, rangerlookup, hbase, kms, hive, impala, om, spark, kafka, livy, zeppelin, atlas, knox]
+
+# Spark (paczka zarządzania mpack, bo nie ma go w podstawowym stosie ODP) i Kafka
+spark_mpack: ambari-mpacks-spark3-{{ odp_version }}
+spark_mpack_url: "https://mirror.odp.acceldata.dev/v2/odp/python3/jdk17/{{ odp_version }}/mpacks/{{ spark_mpack }}.tar.gz"
+spark_mpack_sha256: 427aedaf44e22c5dfae56af23c69d1e62c1d27d8b7ce8e35e7cf4b6953bea8bb
+spark_history_host: am1.lab.internal
+kafka_host: aw2.lab.internal

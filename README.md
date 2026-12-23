@@ -88,6 +88,11 @@ API. Service identities and keytabs come from the existing IdM, and Apache
 Ranger takes users, groups and logins from IdM over LDAPS. Kerberos answers who
 the user is, Ranger decides what they may do and keeps the audit trail.
 
+Spark runs on YARN next to a single Kafka broker. `playbooks/ambari-demo.yml`
+shows the whole path as an ordinary IdM user: messages to Kafka, a Structured
+Streaming job on YARN, Parquet files in HDFS, with every permission granted by
+a Ranger policy.
+
 ### Networks
 
 | Network | Range | Notes |
@@ -181,6 +186,8 @@ infra/
   libvirt/          lab network definition, create/destroy scripts for the IdM VM
   tofu/             OpenTofu: VMs, disks with backing images, cloud-init templates
   host/             lab.sh (start/stop/status), split-DNS unit
+hadoop/
+  demo/             Kafka to HDFS job (Spark Structured Streaming)
 k8s/
   cilium-*, headlamp-*, local-path-*     pinned versions and Helm values
   nfs-csi/          StorageClass and RWX test
