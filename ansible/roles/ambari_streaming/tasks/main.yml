@@ -25,13 +25,13 @@
 
     # Timeline v2 z wbudowanym HBase nie jest używany (YARN działa z wersją 1.5), a zajmuje 1,3 GB.
     # Komponent i dane zostają. Tryb konserwacji sprawia, że Ambari sam go nie uruchamia.
-    - name: Timeline Reader w trybie konserwacji
+    - name: Timeline Reader poza trybem konserwacji (w nim Ambari pomija zatrzymanie)
       ansible.builtin.uri:
         url: "{{ ambari_cluster_api }}/hosts/{{ ambari_server_host }}/host_components/TIMELINE_READER"
         method: PUT
         body:
           HostRoles:
-            maintenance_state: "ON"
+            maintenance_state: "OFF"
 
     - name: Zatrzymanie Timeline Readera
       ansible.builtin.uri:
@@ -51,6 +51,14 @@
         tasks_from: wait.yml
       vars:
         ambari_op_name: zatrzymanie Timeline Readera
+
+    - name: Timeline Reader w trybie konserwacji
+      ansible.builtin.uri:
+        url: "{{ ambari_cluster_api }}/hosts/{{ ambari_server_host }}/host_components/TIMELINE_READER"
+        method: PUT
+        body:
+          HostRoles:
+            maintenance_state: "ON"
 
     - name: Wtyczka Kafki włączona w Rangerze
       ansible.builtin.include_role:
